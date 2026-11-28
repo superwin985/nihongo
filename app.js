@@ -146,6 +146,7 @@ function renderExDetail(x,autoStart){
       <div class="jp">▶ ${esc(c.ja)}</div>
       <div class="zh">${esc(c.zh)}</div>
       <div class="muted">🎬 ${esc(c.work)} · 原声音频${c.aud?' · 点卡片播放':' · 无音频'}</div>
+      ${c.aud?`<div class="row rec" style="margin-top:8px"><button class="btn" data-rec="${i}">🎤 录音</button><button class="btn" data-my="${i}" disabled>▶ 我的</button><button class="btn" data-cmp="${i}" disabled>⇄ 对比</button><span class="muted" data-rs="${i}"></span></div>`:''}
     </div>`).join(''):`<div class="card muted">暂无影视片段（Immersion Kit 动画/日剧中未找到贴合义项的句子）。</div>`}
   <div class="card">
     <div class="row"><button class="btn pri" id="apPlay">▶ 连播</button><span id="apStat" class="muted"></span></div>
@@ -189,6 +190,36 @@ function renderExDetail(x,autoStart){
   }
   $('#apPlay').onclick=()=>{if(RUN){window.stopAuto();stat('已暂停')}else start(0)};
   cards.forEach((c,i)=>c.onclick=()=>{const k=playable.indexOf(i);if(k<0)return;window.stopAuto();start(k)});
+  // 跟读录音：录下自己的声音，可重听、可与原声对比；录音保存在本机
+  const recKey=ci=>'rec:'+clips[ci].aud;
+  const rs=(ci,t)=>{const e=main.querySelector(`[data-rs="${ci}"]`);if(e)e.textContent=t};
+  const enable=ci=>['my','cmp'].forEach(k=>{const b=main.querySelector(`[data-${k}="${ci}"]`);if(b)b.disabled=false});
+  const recs={};
+  clips.forEach(async(c,ci)=>{if(!c.aud)return;try{const b=await kvGet(recKey(ci));if(b){recs[ci]=b;enable(ci);rs(ci,'有录音');const rb=main.querySelector(`[data-rec="${ci}"]`);if(rb)rb.textContent='🎤 重录'}}catch(e){}});
+  const playBlob=b=>new Promise(r=>{PL.onended=null;PL.src=URL.createObjectURL(b);PL.onended=()=>{PL.onended=null;r()};PL.play().catch(()=>r())});
+  const playOrig=ci=>new Promise(r=>{PL.onended=null;PL.src=clips[ci].aud;PL.currentTime=0;PL.onended=()=>{PL.onended=null;r()};PL.play().catch(()=>r())});
+  let MR=null,MRci=-1,MRt=null;
+  async function recStart(ci){
+    if(!navigator.mediaDevices||!window.MediaRecorder){rs(ci,'这个浏览器不支持录音');return}
+    window.stopAuto();
+    let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){rs(ci,'没有麦克风权限');return}
+    const chunks=[];MR=new MediaRecorder(stream);MRci=ci;
+    MR.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+    MR.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());clearTimeout(MRt);
+      const b=new Blob(chunks,{type:MR.mimeType||'audio/mp4'});MR=null;MRci=-1;
+      const btn=main.querySelector(`[data-rec="${ci}"]`);if(btn)btn.textContent='🎤 重录';
+      if(!b.size){rs(ci,'没录到声音');return}
+      recs[ci]=b;enable(ci);rs(ci,'已保存');try{await kvSet(recKey(ci),b)}catch(e){}
+      await playBlob(b)};
+    MR.start();const btn=main.querySelector(`[data-rec="${ci}"]`);btn.textContent='⏹ 停止';rs(ci,'录音中…');
+    MRt=setTimeout(()=>{if(MR&&MR.state==='recording')MR.stop()},20000);
+  }
+  main.querySelectorAll('.rec').forEach(row=>row.addEventListener('click',async e=>{
+    e.stopPropagation();const b=e.target.closest('button');if(!b||b.disabled)return;
+    if(b.dataset.rec!==undefined){const ci=+b.dataset.rec;if(MR&&MR.state==='recording'){MR.stop();return}recStart(ci)}
+    else if(b.dataset.my!==undefined){window.stopAuto();const ci=+b.dataset.my;if(recs[ci]){rs(ci,'播放我的录音');await playBlob(recs[ci]);rs(ci,'')}}
+    else if(b.dataset.cmp!==undefined){window.stopAuto();const ci=+b.dataset.cmp;if(!recs[ci])return;rs(ci,'原声…');await playOrig(ci);rs(ci,'我的…');await playBlob(recs[ci]);rs(ci,'')}
+  }));
   $('#sPause').onchange=e=>ASset({pause:+e.target.value});
   $('#sRep').onchange=e=>ASset({rep:+e.target.value});
   $('#sNext').onchange=e=>ASset({next:e.target.checked});
