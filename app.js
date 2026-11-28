@@ -123,6 +123,68 @@ const PL=new Audio(); PL.preload='auto'; let AT=null, RUN=null;
 const AS=()=>Object.assign({auto:true,pause:3,rep:1,next:true},JSON.parse(localStorage.getItem('apS')||'{}'));
 const ASset=o=>localStorage.setItem('apS',JSON.stringify({...AS(),...o}));
 window.stopAuto=()=>{PL.pause();PL.onended=null;clearTimeout(AT);clearInterval(AT);AT=null;RUN=null;const b=document.getElementById('apPlay');if(b)b.textContent='▶ 连播'};
+
+/* ===== 跟读评分（严格）：内容（语音识别）+ 语调（音高曲线）+ 节奏（时长与能量包络） ===== */
+const SC={};
+SC.norm=t=>String(t||'').normalize('NFKC').replace(/[\s、。，．・！？!?「」『』（）()…ー〜~"'“”‘’,.\-—:：;；]/g,'').replace(/[\u30a1-\u30f6]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60)).toLowerCase();
+SC.lev=(a,b)=>{const m=a.length,n=b.length;let d=Array.from({length:n+1},(_,j)=>j);for(let i=1;i<=m;i++){let p=d[0];d[0]=i;for(let j=1;j<=n;j++){const t=d[j];d[j]=Math.min(d[j]+1,d[j-1]+1,p+(a[i-1]===b[j-1]?0:1));p=t}}return d[n]};
+SC.diff=(ref,hyp)=>{ // 标出参考句里没读对的字
+  const a=[...ref],b=[...hyp],m=a.length,n=b.length,D=Array.from({length:m+1},()=>new Array(n+1).fill(0));
+  for(let i=0;i<=m;i++)D[i][0]=i;for(let j=0;j<=n;j++)D[0][j]=j;
+  for(let i=1;i<=m;i++)for(let j=1;j<=n;j++)D[i][j]=Math.min(D[i-1][j]+1,D[i][j-1]+1,D[i-1][j-1]+(a[i-1]===b[j-1]?0:1));
+  const ok=new Array(m).fill(false);let i=m,j=n;while(i>0&&j>0){if(a[i-1]===b[j-1]&&D[i][j]===D[i-1][j-1]){ok[i-1]=true;i--;j--}else if(D[i][j]===D[i-1][j-1]+1){i--;j--}else if(D[i][j]===D[i-1][j]+1)i--;else j--}
+  return a.map((c,k)=>ok[k]?esc(c):`<b style="color:#c0392b;text-decoration:underline">${esc(c)}</b>`).join('')};
+SC.match=(tk,hypRaw)=>{ // 按词对齐：每个词读成汉字写法或假名读音都算对
+  const toks=tk.map(t=>Array.isArray(t)?t:[t]),h=[...SC.norm(hypRaw)],n=h.length,T=toks.length,INF=1e9;
+  const f=Array.from({length:T+1},()=>new Array(n+1).fill(INF)),bk=Array.from({length:T+1},()=>new Array(n+1).fill(null));
+  for(let j=0;j<=n;j++){f[0][j]=j}
+  for(let t=0;t<T;t++){const alts=toks[t],mx=Math.max(...alts.map(a=>a.length))+3;
+    for(let j=0;j<=n;j++){if(f[t][j]>=INF)continue;
+      for(let k=j;k<=Math.min(n,j+mx);k++){const seg=h.slice(j,k).join('');let c=INF;for(const a of alts)c=Math.min(c,SC.lev(a,seg));
+        if(f[t][j]+c<f[t+1][k]){f[t+1][k]=f[t][j]+c;bk[t+1][k]=[j,c]}}}
+    for(let j=0;j<n;j++)if(f[t+1][j]+1<f[t+1][j+1]){f[t+1][j+1]=f[t+1][j]+1;bk[t+1][j+1]=['ins',j]}}
+  let best=INF,bj=0;for(let j=0;j<=n;j++){const c=f[T][j]+(n-j);if(c<best){best=c;bj=j}}
+  const bad=new Array(T).fill(false);let t=T,j=bj;while(t>0){const b=bk[t][j];if(!b)break;if(b[0]==='ins'){j=b[1];continue}if(b[1]>0)bad[t-1]=true;j=b[0];t--}
+  const L=toks.reduce((p,a)=>p+a[a.length-1].length,0)||1;
+  return {acc:Math.max(0,1-best/L),html:toks.map((a,k)=>bad[k]?`<b style="color:#c0392b;text-decoration:underline">${esc(a[0])}</b>`:esc(a[0])).join('')}};
+SC.ctx=null;
+SC.decode=async src=>{SC.ctx=SC.ctx||new (window.AudioContext||window.webkitAudioContext)();const buf=src instanceof Blob?await src.arrayBuffer():await (await fetch(src)).arrayBuffer();
+  const ab=await new Promise((res,rej)=>{const r=SC.ctx.decodeAudioData(buf,res,rej);if(r&&r.then)r.then(res,rej)});
+  const ch=ab.getChannelData(0),sr=ab.sampleRate,step=Math.max(1,Math.round(sr/16000)),out=new Float32Array(Math.floor(ch.length/step));for(let k=0;k<out.length;k++)out[k]=ch[k*step];return {x:out,sr:sr/step}};
+SC.feat=({x,sr})=>{ // 每 10ms 一帧：能量 + 音高
+  const W=Math.round(sr*0.04),H=Math.round(sr*0.01),E=[],F=[];const lo=Math.floor(sr/450),hi=Math.ceil(sr/75);
+  for(let s=0;s+W<x.length;s+=H){let e=0;for(let k=0;k<W;k++)e+=x[s+k]*x[s+k];e=Math.sqrt(e/W);E.push(e);
+    let best=0,bl=0;let r0=0;for(let k=0;k<W;k++)r0+=x[s+k]*x[s+k];
+    if(r0>0){for(let l=lo;l<=hi&&l<W;l++){let r=0;for(let k=0;k+l<W;k++)r+=x[s+k]*x[s+k+l];r/=r0;if(r>best){best=r;bl=l}}}
+    F.push(best>0.55?sr/bl:0)}
+  const mx=Math.max(...E,1e-9),th=mx*0.12;let a=E.findIndex(v=>v>th),b=E.length-1-[...E].reverse().findIndex(v=>v>th);if(a<0){a=0;b=E.length-1}
+  const e=E.slice(a,b+1).map(v=>v/mx),f=F.slice(a,b+1).map((v,k)=>e[k]>0.08?v:0);return {e,f,dur:(b-a+1)*0.01}};
+SC.rs=(arr,n)=>{const o=[];for(let k=0;k<n;k++){o.push(arr[Math.min(arr.length-1,Math.floor(k*arr.length/n))])}return o};
+SC.semi=f=>{const v=f.filter(x=>x>0).sort((a,b)=>a-b);if(v.length<5)return null;const med=v[v.length>>1];
+  let last=null;const s=f.map(x=>x>0?12*Math.log2(x/med):null);for(let k=0;k<s.length;k++){if(s[k]!==null)last=s[k];else s[k]=last}
+  const fst=s.find(x=>x!==null)??0;return s.map(x=>x===null?fst:Math.max(-12,Math.min(12,x)))};
+SC.corr=(a,b)=>{const n=a.length,ma=a.reduce((p,c)=>p+c,0)/n,mb=b.reduce((p,c)=>p+c,0)/n;let num=0,da=0,db=0;for(let k=0;k<n;k++){num+=(a[k]-ma)*(b[k]-mb);da+=(a[k]-ma)**2;db+=(b[k]-mb)**2}return da&&db?num/Math.sqrt(da*db):0};
+SC.score=async(origSrc,blob,refText,heard,tk)=>{
+  const [o,m]=await Promise.all([SC.decode(origSrc),SC.decode(blob)]);const fo=SC.feat(o),fm=SC.feat(m),N=80;
+  if(fm.dur<0.3)return {total:0,msg:'几乎没录到声音'};
+  // 节奏：总时长 + 能量起伏
+  const ratio=fm.dur/fo.dur,durPen=Math.abs(Math.log2(ratio)); // 慢一倍 = 1
+  const ec=SC.corr(SC.rs(fo.e,N),SC.rs(fm.e,N));
+  const rhythm=Math.round(Math.max(0,Math.min(100,100-durPen*120-(1-Math.max(0,ec))*60)));
+  // 语调：相对音高曲线（半音）平均差
+  const so=SC.semi(fo.f),sm=SC.semi(fm.f);let pitch=null,pd=null;
+  if(so&&sm){const a=SC.rs(so,N),b=SC.rs(sm,N);pd=a.reduce((p,c,k)=>p+Math.abs(c-b[k]),0)/N;pitch=Math.round(Math.max(0,Math.min(100,100-(pd-0.8)*22)))}
+  // 内容：识别出的文字 vs 原句
+  let content=null,diffHtml='',ref=SC.norm(refText),hyp=SC.norm(heard);
+  if(heard!=null&&tk&&tk.length){const mm=SC.match(tk,heard);content=Math.round(100*Math.pow(mm.acc,1.6));diffHtml=mm.html}
+  else if(heard!=null&&ref){const acc=Math.max(0,1-SC.lev(ref,hyp)/ref.length);content=Math.round(100*Math.pow(acc,1.6));diffHtml=SC.diff(ref,hyp)}
+  const parts=[[content,0.5],[pitch,0.3],[rhythm,0.2]].filter(p=>p[0]!=null),w=parts.reduce((p,c)=>p+c[1],0);
+  let total=Math.round(parts.reduce((p,c)=>p+c[0]*c[1],0)/w);
+  if(content!=null&&content<80)total=Math.min(total,content+10); // 内容错太多，总分封顶
+  return {total,content,pitch,rhythm,ratio,pd,heard,diffHtml}};
+SC.grade=t=>t>=90?['A','很接近原声']:t>=80?['B','不错，还有细节可抠']:t>=70?['C','能听懂，但不像原声']:t>=60?['D','勉强及格，要多练']:['F','不及格，再跟读几遍'];
+SC.rec=()=>{const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R)return null;const r=new R();r.lang='ja-JP';r.continuous=true;r.interimResults=false;r.maxAlternatives=1;r.text='';r.ok=false;
+  r.onresult=e=>{let t='';for(let k=0;k<e.results.length;k++)t+=e.results[k][0].transcript;r.text=t;r.ok=true};r.onerror=e=>{r.err=e.error||'error'};return r};
 function renderExDetail(x,autoStart){
   window.stopAuto();
   const clips=x.clips||[];
@@ -146,7 +208,7 @@ function renderExDetail(x,autoStart){
       <div class="jp">▶ ${esc(c.ja)}</div>
       <div class="zh">${esc(c.zh)}</div>
       <div class="muted">🎬 ${esc(c.work)} · 原声音频${c.aud?' · 点卡片播放':' · 无音频'}</div>
-      ${c.aud?`<div class="row rec" style="margin-top:8px"><button class="btn" data-rec="${i}">🎤 录音</button><button class="btn" data-my="${i}" disabled>▶ 我的</button><button class="btn" data-cmp="${i}" disabled>⇄ 对比</button><span class="muted" data-rs="${i}"></span></div>`:''}
+      ${c.aud?`<div class="row rec" style="margin-top:8px"><button class="btn" data-rec="${i}">🎤 录音</button><button class="btn" data-my="${i}" disabled>▶ 我的</button><button class="btn" data-cmp="${i}" disabled>⇄ 对比</button><span class="muted" data-rs="${i}"></span></div><div data-sc="${i}"></div>`:''}
     </div>`).join(''):`<div class="card muted">暂无影视片段（Immersion Kit 动画/日剧中未找到贴合义项的句子）。</div>`}
   <div class="card">
     <div class="row"><button class="btn pri" id="apPlay">▶ 连播</button><span id="apStat" class="muted"></span></div>
@@ -195,6 +257,26 @@ function renderExDetail(x,autoStart){
   const rs=(ci,t)=>{const e=main.querySelector(`[data-rs="${ci}"]`);if(e)e.textContent=t};
   const enable=ci=>['my','cmp'].forEach(k=>{const b=main.querySelector(`[data-${k}="${ci}"]`);if(b)b.disabled=false});
   const recs={};
+  async function showScore(ci,b,heard,srState){
+    const box=main.querySelector(`[data-sc="${ci}"]`);if(!box)return;
+    let r;try{r=await SC.score(clips[ci].aud,b,clips[ci].ja,heard,clips[ci].tk)}catch(e){box.innerHTML='<div class="muted">评分失败：无法读取音频</div>';rs(ci,'已保存');return}
+    rs(ci,'已保存');
+    if(r.msg){box.innerHTML=`<div class="muted">${r.msg}</div>`;return}
+    const [g,txt]=SC.grade(r.total);const col=r.total>=80?'#1e7d4f':r.total>=60?'#b7791f':'#c0392b';
+    const key='score:'+clips[ci].aud;let best=0;try{best=(await kvGet(key))||0}catch(e){}if(r.total>best){try{await kvSet(key,r.total)}catch(e){}}
+    const tips=[];
+    if(r.content!=null&&r.content<90)tips.push('红色的字没读对或漏读了');
+    if(r.content==null)tips.push(srState==='unsupported'?'这个浏览器不支持语音识别，只评了语调和节奏':srState==='not-allowed'||srState==='service-not-allowed'?'没有语音识别权限，只评了语调和节奏':'没识别出日语，内容分没算进去（说清楚一点、靠近麦克风再试）');
+    if(r.ratio>1.25)tips.push(`比原声慢 ${Math.round((r.ratio-1)*100)}%`);else if(r.ratio<0.8)tips.push(`比原声快 ${Math.round((1-r.ratio)*100)}%`);
+    if(r.pitch!=null&&r.pitch<70)tips.push('语调起伏和原声差得多，注意哪里升哪里降');
+    if(r.pitch==null)tips.push('音高没测准，语调分没算');
+    box.innerHTML=`<div style="margin-top:8px;padding:10px;border-radius:10px;background:#faf7f0">
+      <div class="row"><b style="font-size:28px;color:${col}">${r.total}</b><span style="font-size:20px;color:${col}">${g}</span><span class="muted">${txt}${best?` · 最高 ${Math.max(best,r.total)}`:''}</span></div>
+      <div class="muted">内容 ${r.content??'—'} · 语调 ${r.pitch??'—'} · 节奏 ${r.rhythm}</div>
+      ${r.diffHtml?`<div class="jp" style="margin-top:6px">${r.diffHtml}</div><div class="muted">识别到：${esc(r.heard||'（无）')}</div>`:''}
+      ${tips.length?`<div class="muted" style="margin-top:4px">${tips.map(esc).join('；')}</div>`:''}
+    </div>`;
+  }
   clips.forEach(async(c,ci)=>{if(!c.aud)return;try{const b=await kvGet(recKey(ci));if(b){recs[ci]=b;enable(ci);rs(ci,'有录音');const rb=main.querySelector(`[data-rec="${ci}"]`);if(rb)rb.textContent='🎤 重录'}}catch(e){}});
   const playBlob=b=>new Promise(r=>{PL.onended=null;PL.src=URL.createObjectURL(b);PL.onended=()=>{PL.onended=null;r()};PL.play().catch(()=>r())});
   const playOrig=ci=>new Promise(r=>{PL.onended=null;PL.src=clips[ci].aud;PL.currentTime=0;PL.onended=()=>{PL.onended=null;r()};PL.play().catch(()=>r())});
@@ -202,14 +284,16 @@ function renderExDetail(x,autoStart){
   async function recStart(ci){
     if(!navigator.mediaDevices||!window.MediaRecorder){rs(ci,'这个浏览器不支持录音');return}
     window.stopAuto();
-    let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){rs(ci,'没有麦克风权限');return}
-    const chunks=[];MR=new MediaRecorder(stream);MRci=ci;
+    let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})}catch(e){rs(ci,'没有麦克风权限');return}
+    const chunks=[];MR=new MediaRecorder(stream);MRci=ci;const SR=SC.rec();if(SR){try{SR.start()}catch(e){}}
     MR.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
     MR.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());clearTimeout(MRt);
       const b=new Blob(chunks,{type:MR.mimeType||'audio/mp4'});MR=null;MRci=-1;
       const btn=main.querySelector(`[data-rec="${ci}"]`);if(btn)btn.textContent='🎤 重录';
       if(!b.size){rs(ci,'没录到声音');return}
-      recs[ci]=b;enable(ci);rs(ci,'已保存');try{await kvSet(recKey(ci),b)}catch(e){}
+      recs[ci]=b;enable(ci);rs(ci,'已保存，评分中…');try{await kvSet(recKey(ci),b)}catch(e){}
+      if(SR){try{SR.stop()}catch(e){}await new Promise(r=>setTimeout(r,900))}
+      await showScore(ci,b,SR&&SR.ok&&SR.text?SR.text:null,SR?(SR.err||(SR.ok?'':'none')):'unsupported');
       await playBlob(b)};
     MR.start();const btn=main.querySelector(`[data-rec="${ci}"]`);btn.textContent='⏹ 停止';rs(ci,'录音中…');
     MRt=setTimeout(()=>{if(MR&&MR.state==='recording')MR.stop()},20000);
