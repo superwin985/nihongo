@@ -4,7 +4,7 @@ const $=(s,el=document)=>el.querySelector(s);
 const $$=(s,el=document)=>[...el.querySelectorAll(s)];
 const main=$('#main'), title=$('#title'), subtitle=$('#subtitle');
 const DB='jp_learn_sys_v1';
-const state={tab:'ex', ex:null, gold:null, drill:null, twelve:null, shadowSegs:null, shadowTips:null, user:null, view:{}};
+const state={tab:'ex', skel:null, ex:null, gold:null, drill:null, twelve:null, shadowSegs:null, shadowTips:null, user:null, view:{}};
 
 async function loadJSON(p){const r=await fetch(p); return r.json()}
 function today(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
@@ -29,7 +29,8 @@ async function saveUser(){await kvSet('user',state.user)}
 
 function setTab(tab){window.stopAuto();
   state.tab=tab;
-  $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
+  main.onclick=null;
+  $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===(tab==='skel'?'more':tab)));
   render();
   window.scrollTo(0,0);
 }
@@ -43,7 +44,7 @@ async function boot(){
     loadJSON('data_ex.json'),loadJSON('twelve.json'),loadJSON('gold_seed.json'),
     loadJSON('drill_seed.json'),loadJSON('shadowing_segs.json'),loadJSON('shadowing_tips.json')
   ]);
-  state.ex=ex; state.twelve=twelve; state.shadowSegs=segs; state.shadowTips=tips;
+  state.ex=ex; state.twelve=twelve; try{state.skel=await loadJSON('skeleton.json')}catch(e){state.skel=null} state.shadowSegs=segs; state.shadowTips=tips;
   if(!state.user.gold){
     const t=today();
     state.user.gold={interval:14,items:goldSeed.map(r=>({id:uid(),...r,round:1,added:addDays(t,-14),due:t,level:'new',history:[],demo:true}))};
@@ -185,10 +186,67 @@ SC.score=async(origSrc,blob,refText,heard,tk)=>{
 SC.grade=t=>t>=90?['A','很接近原声']:t>=80?['B','不错，还有细节可抠']:t>=70?['C','能听懂，但不像原声']:t>=60?['D','勉强及格，要多练']:['F','不及格，再跟读几遍'];
 SC.rec=()=>{const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R)return null;const r=new R();r.lang='ja-JP';r.continuous=true;r.interimResults=false;r.maxAlternatives=1;r.text='';r.ok=false;
   r.onresult=e=>{let t='';for(let k=0;k<e.results.length;k++)t+=e.results[k][0].transcript;r.text=t;r.ok=true};r.onerror=e=>{r.err=e.error||'error'};return r};
+/* 跟读录音＋严格评分：可复用到任何含 [data-rec]/[data-my]/[data-cmp]/[data-rs]/[data-sc] 的容器 */
+function recHTML(i){return `<div class="row rec" style="margin-top:8px"><button class="btn" data-rec="${i}">🎤 录音</button><button class="btn" data-my="${i}" disabled>▶ 我的</button><button class="btn" data-cmp="${i}" disabled>⇄ 对比</button><span class="muted" data-rs="${i}"></span></div><div data-sc="${i}"></div>`}
+function bindRec(root,clips,onScore){
+  // 跟读录音：录下自己的声音，可重听、可与原声对比；录音保存在本机
+  const recKey=ci=>'rec:'+clips[ci].aud;
+  const rs=(ci,t)=>{const e=root.querySelector(`[data-rs="${ci}"]`);if(e)e.textContent=t};
+  const enable=ci=>['my','cmp'].forEach(k=>{const b=root.querySelector(`[data-${k}="${ci}"]`);if(b)b.disabled=false});
+  const recs={};
+  async function showScore(ci,b,heard,srState){
+    const box=root.querySelector(`[data-sc="${ci}"]`);if(!box)return;
+    let r;try{r=await SC.score(clips[ci].aud,b,clips[ci].ja,heard,clips[ci].tk)}catch(e){box.innerHTML='<div class="muted">评分失败：无法读取音频</div>';rs(ci,'已保存');return}
+    rs(ci,'已保存');
+    if(r.msg){box.innerHTML=`<div class="muted">${r.msg}</div>`;return}
+    if(onScore)try{onScore(ci,r)}catch(e){}
+    const [g,txt]=SC.grade(r.total);const col=r.total>=80?'#1e7d4f':r.total>=60?'#b7791f':'#c0392b';
+    const key='score:'+clips[ci].aud;let best=0;try{best=(await kvGet(key))||0}catch(e){}if(r.total>best){try{await kvSet(key,r.total)}catch(e){}}
+    const tips=[];
+    if(r.content!=null&&r.content<90)tips.push('红色的字没读对或漏读了');
+    if(r.content==null)tips.push(srState==='unsupported'?'这个浏览器不支持语音识别，只评了语调和节奏':srState==='not-allowed'||srState==='service-not-allowed'?'没有语音识别权限，只评了语调和节奏':'没识别出日语，内容分没算进去（说清楚一点、靠近麦克风再试）');
+    if(r.ratio>1.25)tips.push(`比原声慢 ${Math.round((r.ratio-1)*100)}%`);else if(r.ratio<0.8)tips.push(`比原声快 ${Math.round((1-r.ratio)*100)}%`);
+    if(r.pitch!=null&&r.pitch<70)tips.push('语调起伏和原声差得多，注意哪里升哪里降');
+    if(r.pitch==null)tips.push('音高没测准，语调分没算');
+    box.innerHTML=`<div style="margin-top:8px;padding:10px;border-radius:10px;background:#faf7f0">
+      <div class="row"><b style="font-size:28px;color:${col}">${r.total}</b><span style="font-size:20px;color:${col}">${g}</span><span class="muted">${txt}${best?` · 最高 ${Math.max(best,r.total)}`:''}</span></div>
+      <div class="muted">内容 ${r.content??'—'} · 语调 ${r.pitch??'—'} · 节奏 ${r.rhythm}</div>
+      ${r.diffHtml?`<div class="jp" style="margin-top:6px">${r.diffHtml}</div><div class="muted">识别到：${esc(r.heard||'（无）')}</div>`:''}
+      ${tips.length?`<div class="muted" style="margin-top:4px">${tips.map(esc).join('；')}</div>`:''}
+    </div>`;
+  }
+  clips.forEach(async(c,ci)=>{if(!c.aud)return;try{const b=await kvGet(recKey(ci));if(b){recs[ci]=b;enable(ci);rs(ci,'有录音');const rb=root.querySelector(`[data-rec="${ci}"]`);if(rb)rb.textContent='🎤 重录'}}catch(e){}});
+  const playBlob=b=>new Promise(r=>{PL.onended=null;PL.src=URL.createObjectURL(b);PL.onended=()=>{PL.onended=null;r()};PL.play().catch(()=>r())});
+  const playOrig=ci=>new Promise(r=>{PL.onended=null;PL.src=clips[ci].aud;PL.currentTime=0;PL.onended=()=>{PL.onended=null;r()};PL.play().catch(()=>r())});
+  let MR=null,MRci=-1,MRt=null;
+  async function recStart(ci){
+    if(!navigator.mediaDevices||!window.MediaRecorder){rs(ci,'这个浏览器不支持录音');return}
+    window.stopAuto();
+    let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})}catch(e){rs(ci,'没有麦克风权限');return}
+    const chunks=[];MR=new MediaRecorder(stream);MRci=ci;const SR=SC.rec();if(SR){try{SR.start()}catch(e){}}
+    MR.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+    MR.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());clearTimeout(MRt);
+      const b=new Blob(chunks,{type:MR.mimeType||'audio/mp4'});MR=null;MRci=-1;
+      const btn=root.querySelector(`[data-rec="${ci}"]`);if(btn)btn.textContent='🎤 重录';
+      if(!b.size){rs(ci,'没录到声音');return}
+      recs[ci]=b;enable(ci);rs(ci,'已保存，评分中…');try{await kvSet(recKey(ci),b)}catch(e){}
+      if(SR){try{SR.stop()}catch(e){}await new Promise(r=>setTimeout(r,900))}
+      await showScore(ci,b,SR&&SR.ok&&SR.text?SR.text:null,SR?(SR.err||(SR.ok?'':'none')):'unsupported');
+      await playBlob(b)};
+    MR.start();const btn=root.querySelector(`[data-rec="${ci}"]`);btn.textContent='⏹ 停止';rs(ci,'录音中…');
+    MRt=setTimeout(()=>{if(MR&&MR.state==='recording')MR.stop()},20000);
+  }
+  root.querySelectorAll('.rec').forEach(row=>row.addEventListener('click',async e=>{
+    e.stopPropagation();const b=e.target.closest('button');if(!b||b.disabled)return;
+    if(b.dataset.rec!==undefined){const ci=+b.dataset.rec;if(MR&&MR.state==='recording'){MR.stop();return}recStart(ci)}
+    else if(b.dataset.my!==undefined){window.stopAuto();const ci=+b.dataset.my;if(recs[ci]){rs(ci,'播放我的录音');await playBlob(recs[ci]);rs(ci,'')}}
+    else if(b.dataset.cmp!==undefined){window.stopAuto();const ci=+b.dataset.cmp;if(!recs[ci])return;rs(ci,'原声…');await playOrig(ci);rs(ci,'我的…');await playBlob(recs[ci]);rs(ci,'')}
+  }));
+}
 function renderExDetail(x,autoStart){
   window.stopAuto();
   const clips=x.clips||[];
-  const all=state.view._exAll||state.view._exItems||[x]; const idx=all.indexOf(x);
+  const all=x._list||state.view._exAll||state.view._exItems||[x]; const idx=all.indexOf(x);
   const S=AS(); const opt=(v,arr,u)=>arr.map(n=>`<option value="${n}" ${+v===n?'selected':''}>${n}${u}</option>`).join('');
   main.innerHTML=`
   <div class="row"><button class="btn" id="back">← 返回</button>
@@ -196,19 +254,20 @@ function renderExDetail(x,autoStart){
     <button class="btn" id="nextU" ${idx<0||idx>=all.length-1?'disabled':''}>下一个 ⏭</button>
     <span class="muted">${idx+1}/${all.length}</span></div>
   <div class="card">
-    <div class="row"><span class="badge">${esc(x.word)}</span><button class="btn" id="star">${x.star?'★ 已标':'+ ★'}</button>
-    <button class="btn" id="toGold">加入记忆本</button></div>
+    <div class="row"><span class="badge">${esc(x.word)}</span>${x.skel?'':`<button class="btn" id="star">${x.star?'★ 已标':'+ ★'}</button>`}
+    ${x.noGold?'':'<button class="btn" id="toGold">加入记忆本</button>'}</div>
     <div class="big" style="margin-top:8px">${esc(x.usage||'')}</div>
     <div class="zh">${esc(x.usage_zh||'')}</div>
     ${x.ja?`<div class="jp" style="margin-top:10px">${esc(x.ja)}</div>`:''}
+    ${x.head||''}
   </div>
   ${clips.length?clips.map((c,i)=>`
     <div class="card player" data-ci="${i}">
       ${c.img?`<img class="thumb" loading="lazy" src="${esc(c.img)}" alt="">`:''}
-      <div class="jp">▶ ${esc(c.ja)}</div>
+      <div class="jp">▶ ${c.h?hlJa(c.ja,c.h):esc(c.ja)}</div>
       <div class="zh">${esc(c.zh)}</div>
       <div class="muted">🎬 ${esc(c.work)} · 原声音频${c.aud?' · 点卡片播放':' · 无音频'}</div>
-      ${c.aud?`<div class="row rec" style="margin-top:8px"><button class="btn" data-rec="${i}">🎤 录音</button><button class="btn" data-my="${i}" disabled>▶ 我的</button><button class="btn" data-cmp="${i}" disabled>⇄ 对比</button><span class="muted" data-rs="${i}"></span></div><div data-sc="${i}"></div>`:''}
+      ${c.aud?recHTML(i):''}
     </div>`).join(''):`<div class="card muted">暂无影视片段（Immersion Kit 动画/日剧中未找到贴合义项的句子）。</div>`}
   <div class="card">
     <div class="row"><button class="btn pri" id="apPlay">▶ 连播</button><span id="apStat" class="muted"></span></div>
@@ -252,70 +311,20 @@ function renderExDetail(x,autoStart){
   }
   $('#apPlay').onclick=()=>{if(RUN){window.stopAuto();stat('已暂停')}else start(0)};
   cards.forEach((c,i)=>c.onclick=()=>{const k=playable.indexOf(i);if(k<0)return;window.stopAuto();start(k)});
-  // 跟读录音：录下自己的声音，可重听、可与原声对比；录音保存在本机
-  const recKey=ci=>'rec:'+clips[ci].aud;
-  const rs=(ci,t)=>{const e=main.querySelector(`[data-rs="${ci}"]`);if(e)e.textContent=t};
-  const enable=ci=>['my','cmp'].forEach(k=>{const b=main.querySelector(`[data-${k}="${ci}"]`);if(b)b.disabled=false});
-  const recs={};
-  async function showScore(ci,b,heard,srState){
-    const box=main.querySelector(`[data-sc="${ci}"]`);if(!box)return;
-    let r;try{r=await SC.score(clips[ci].aud,b,clips[ci].ja,heard,clips[ci].tk)}catch(e){box.innerHTML='<div class="muted">评分失败：无法读取音频</div>';rs(ci,'已保存');return}
-    rs(ci,'已保存');
-    if(r.msg){box.innerHTML=`<div class="muted">${r.msg}</div>`;return}
-    const [g,txt]=SC.grade(r.total);const col=r.total>=80?'#1e7d4f':r.total>=60?'#b7791f':'#c0392b';
-    const key='score:'+clips[ci].aud;let best=0;try{best=(await kvGet(key))||0}catch(e){}if(r.total>best){try{await kvSet(key,r.total)}catch(e){}}
-    const tips=[];
-    if(r.content!=null&&r.content<90)tips.push('红色的字没读对或漏读了');
-    if(r.content==null)tips.push(srState==='unsupported'?'这个浏览器不支持语音识别，只评了语调和节奏':srState==='not-allowed'||srState==='service-not-allowed'?'没有语音识别权限，只评了语调和节奏':'没识别出日语，内容分没算进去（说清楚一点、靠近麦克风再试）');
-    if(r.ratio>1.25)tips.push(`比原声慢 ${Math.round((r.ratio-1)*100)}%`);else if(r.ratio<0.8)tips.push(`比原声快 ${Math.round((1-r.ratio)*100)}%`);
-    if(r.pitch!=null&&r.pitch<70)tips.push('语调起伏和原声差得多，注意哪里升哪里降');
-    if(r.pitch==null)tips.push('音高没测准，语调分没算');
-    box.innerHTML=`<div style="margin-top:8px;padding:10px;border-radius:10px;background:#faf7f0">
-      <div class="row"><b style="font-size:28px;color:${col}">${r.total}</b><span style="font-size:20px;color:${col}">${g}</span><span class="muted">${txt}${best?` · 最高 ${Math.max(best,r.total)}`:''}</span></div>
-      <div class="muted">内容 ${r.content??'—'} · 语调 ${r.pitch??'—'} · 节奏 ${r.rhythm}</div>
-      ${r.diffHtml?`<div class="jp" style="margin-top:6px">${r.diffHtml}</div><div class="muted">识别到：${esc(r.heard||'（无）')}</div>`:''}
-      ${tips.length?`<div class="muted" style="margin-top:4px">${tips.map(esc).join('；')}</div>`:''}
-    </div>`;
-  }
-  clips.forEach(async(c,ci)=>{if(!c.aud)return;try{const b=await kvGet(recKey(ci));if(b){recs[ci]=b;enable(ci);rs(ci,'有录音');const rb=main.querySelector(`[data-rec="${ci}"]`);if(rb)rb.textContent='🎤 重录'}}catch(e){}});
-  const playBlob=b=>new Promise(r=>{PL.onended=null;PL.src=URL.createObjectURL(b);PL.onended=()=>{PL.onended=null;r()};PL.play().catch(()=>r())});
-  const playOrig=ci=>new Promise(r=>{PL.onended=null;PL.src=clips[ci].aud;PL.currentTime=0;PL.onended=()=>{PL.onended=null;r()};PL.play().catch(()=>r())});
-  let MR=null,MRci=-1,MRt=null;
-  async function recStart(ci){
-    if(!navigator.mediaDevices||!window.MediaRecorder){rs(ci,'这个浏览器不支持录音');return}
-    window.stopAuto();
-    let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})}catch(e){rs(ci,'没有麦克风权限');return}
-    const chunks=[];MR=new MediaRecorder(stream);MRci=ci;const SR=SC.rec();if(SR){try{SR.start()}catch(e){}}
-    MR.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
-    MR.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());clearTimeout(MRt);
-      const b=new Blob(chunks,{type:MR.mimeType||'audio/mp4'});MR=null;MRci=-1;
-      const btn=main.querySelector(`[data-rec="${ci}"]`);if(btn)btn.textContent='🎤 重录';
-      if(!b.size){rs(ci,'没录到声音');return}
-      recs[ci]=b;enable(ci);rs(ci,'已保存，评分中…');try{await kvSet(recKey(ci),b)}catch(e){}
-      if(SR){try{SR.stop()}catch(e){}await new Promise(r=>setTimeout(r,900))}
-      await showScore(ci,b,SR&&SR.ok&&SR.text?SR.text:null,SR?(SR.err||(SR.ok?'':'none')):'unsupported');
-      await playBlob(b)};
-    MR.start();const btn=main.querySelector(`[data-rec="${ci}"]`);btn.textContent='⏹ 停止';rs(ci,'录音中…');
-    MRt=setTimeout(()=>{if(MR&&MR.state==='recording')MR.stop()},20000);
-  }
-  main.querySelectorAll('.rec').forEach(row=>row.addEventListener('click',async e=>{
-    e.stopPropagation();const b=e.target.closest('button');if(!b||b.disabled)return;
-    if(b.dataset.rec!==undefined){const ci=+b.dataset.rec;if(MR&&MR.state==='recording'){MR.stop();return}recStart(ci)}
-    else if(b.dataset.my!==undefined){window.stopAuto();const ci=+b.dataset.my;if(recs[ci]){rs(ci,'播放我的录音');await playBlob(recs[ci]);rs(ci,'')}}
-    else if(b.dataset.cmp!==undefined){window.stopAuto();const ci=+b.dataset.cmp;if(!recs[ci])return;rs(ci,'原声…');await playOrig(ci);rs(ci,'我的…');await playBlob(recs[ci]);rs(ci,'')}
-  }));
+  bindRec(main,clips,x.onScore);
   $('#sPause').onchange=e=>ASset({pause:+e.target.value});
   $('#sRep').onchange=e=>ASset({rep:+e.target.value});
   $('#sNext').onchange=e=>ASset({next:e.target.checked});
   $('#sAuto').onchange=e=>ASset({auto:e.target.checked});
-  $('#back').onclick=()=>{window.stopAuto();renderEx()};
+  $('#back').onclick=()=>{window.stopAuto();x.back?x.back():renderEx()};
   $('#prevU').onclick=()=>go(idx-1,!!RUN||AS().auto);
   $('#nextU').onclick=()=>go(idx+1,!!RUN||AS().auto);
   if(autoStart||(autoStart===undefined&&S.auto))start(0);
-  $('#star').onclick=async()=>{
+  if(x.after)x.after(main);
+  if($('#star'))$('#star').onclick=async()=>{
     const k=x.key; state.user.stars[k]=!state.user.stars[k]; x.star=!!state.user.stars[k]; await saveUser(); renderExDetail(x,false);
   };
-  $('#toGold').onclick=async()=>{
+  if($('#toGold'))$('#toGold').onclick=async()=>{
     const t=today(); const g=state.user.gold;
     if(g.items.filter(i=>i.added===t&&i.round===1).length>=20){alert('今天记忆本清单已满 20 条');return}
     g.items.push({id:uid(),jp:x.usage||x.ja,kana:x.reading||'',zh:x.usage_zh||x.zh||'',ex:x.ja||'',own:'',scene:x.word||'',round:1,added:t,due:addDays(t,g.interval),level:'new',history:[]});
@@ -571,14 +580,16 @@ function renderReview(){
 /* ========== More: 12金句 / 跟读 / 备份 ========== */
 function renderMore(){
   title.textContent='更多';
-  subtitle.textContent='12金句 · 跟读 · 备份 · 关于';
+  subtitle.textContent='骨架 · 12金句 · 跟读 · 备份';
   const sub=state.view.more||'home';
   if(sub==='home'){
     main.innerHTML=`
+    <div class="card skel-entry"><button class="item" id="skelGo"><div class="row"><span class="big">🦴 骨架</span><span class="badge">新</span></div><div class="muted">50 个功能词撑起句子：骨架词 · 对照阅读 · 高频重复 · 裂变造句</div></button></div>
     <div class="card"><button class="item" id="twelve"><div class="big">12 金句解构</div><div class="muted">英×日×中对照</div></button></div>
     <div class="card"><button class="item" id="shadow"><div class="big">跟读（海绵盲听）</div><div class="muted">常速 / 70% 慢速 · 已压缩音频</div></button></div>
     <div class="card"><button class="item" id="bak"><div class="big">备份 / 导入</div><div class="muted">导出 JSON（含记忆本、抢答、我加的）</div></button></div>
     <div class="card muted">本系统可安装到主屏幕离线使用。例句音频均为 Immersion Kit 动画/日剧原声，勿公开传播。</div>`;
+    $('#skelGo').onclick=()=>{state.view.skel={sec:'home'};setTab('skel')};
     $('#twelve').onclick=()=>{state.view.more='twelve';renderMore()};
     $('#shadow').onclick=()=>{state.view.more='shadow';renderMore()};
     $('#bak').onclick=()=>{state.view.more='bak';renderMore()};
@@ -630,9 +641,251 @@ function renderMore(){
   }
 }
 
+/* ========== 骨架：50 功能词骨架法（日语版，改编自视频《不背单字学习法》） ========== */
+const SK={st:null};
+async function skLoad(){if(!SK.st){let s=null;try{s=await kvGet('skel')}catch(e){}SK.st=Object.assign({practiced:{},mastered:{},circled:{},start:null,fix:0,ok:0},s||{})}return SK.st}
+async function skSave(){try{await kvSet('skel',SK.st)}catch(e){}}
+function hlJa(ja,h){let o='',p=0;for(const [a,b] of (h||[])){if(a<p)continue;o+=esc(ja.slice(p,a))+`<mark class="sk">${esc(ja.slice(a,b))}</mark>`;p=b}return o+esc(ja.slice(p))}
+function skClip(ref){ // ref = {r:'u12.0'|'k3', h:[[a,b]]} → 例句库里已有的原声片段
+  const r=ref.r;let c;
+  if(r[0]==='k')c=state.ex.kakeru[+r.slice(1)];else{const [i,ci]=r.slice(1).split('.').map(Number);c=(state.ex.usages[i]||{clips:[]}).clips[ci]}
+  return c?{ja:c.ja,zh:c.zh,work:c.work,img:c.img,aud:c.aud,tk:c.tk,h:ref.h}:null}
+function skDiff(prev,cur){ // 标出和上一句相比变化的部分
+  if(!prev)return esc(cur);if(prev===cur)return esc(cur);
+  const a=[...prev],b=[...cur],m=a.length,n=b.length,D=Array.from({length:m+1},()=>new Array(n+1).fill(0));
+  for(let i=m-1;i>=0;i--)for(let j=n-1;j>=0;j--)D[i][j]=a[i]===b[j]?D[i+1][j+1]+1:Math.max(D[i+1][j],D[i][j+1]);
+  const keep=new Array(n).fill(false);let i=0,j=0;while(i<m&&j<n){if(a[i]===b[j]){keep[j]=true;i++;j++}else if(D[i+1][j]>=D[i][j+1])i++;else j++}
+  for(let k=0;k<n;k++)if(keep[k]&&k>0&&!keep[k-1]&&(k===n-1||!keep[k+1]||/[、。？！]/.test(b[k+1]))&&!/[、。？！]/.test(b[k]))keep[k]=false; // 孤立的单字并入改动
+  let o='',on=false;b.forEach((ch,k)=>{const chg=!keep[k]&&!/[、。？！]/.test(ch);if(chg&&!on){o+='<mark class="chg">';on=true}if(!chg&&on){o+='</mark>';on=false}o+=esc(ch)});if(on)o+='</mark>';return o}
+function skDay(st){if(!st.start)return 0;const [y,m,d]=st.start.split('-').map(Number);const n=Math.floor((new Date(today()+'T00:00:00')-new Date(y,m-1,d))/864e5)+1;return Math.max(1,n)}
+const SK_DAYS=[['1–2','只做 A：每组挑几个骨架词，听原声例句、跟读，再到 D 用它说一句自己的话。'],['3–4','A 复习 ＋ B 对照阅读：先看中文，再显示日文听原声。'],['5–6','加上 C 高频轰炸：同一个骨架词连听，圈出现 ≥3 次的词。'],['7','D 综合输出：12 句 → 裂变 → 起手式，录音评分。']];
+const skWord=id=>state.skel.words.find(w=>w.id===id);
+const skBadge=(st,id)=>st.mastered[id]?'<span class="badge ok">✓ 已掌握</span>':st.practiced[id]?'<span class="badge">练过</span>':'';
+function skRule(){return '<div class="card rule">📌 这 1–2 天不要往记忆本里加新名词。名词是砖，先把能撑起句子的骨架词练熟。</div>'}
+function skBack(sec){state.view.skel={...(state.view.skel||{}),sec};renderSkel()}
+
+async function renderSkel(){
+  title.textContent='骨架'; subtitle.textContent='先骨架、后砖块 · 50 个功能词撑起句子';
+  if(!state.skel){main.innerHTML='<div class="empty">skeleton.json 没加载到</div>';return}
+  const st=await skLoad(); const v=state.view.skel||(state.view.skel={sec:'home'});
+  const W=state.skel.words, nM=W.filter(w=>st.mastered[w.id]).length, nP=W.filter(w=>st.practiced[w.id]).length;
+  if(v.sec==='home'){
+    const day=skDay(st), di=day<=0?-1:day<=2?0:day<=4?1:day<=6?2:3;
+    main.innerHTML=`<button class="btn" id="skBackMore">← 更多</button>
+    <div class="card">
+      <div class="big">🦴 先骨架，后砖块</div>
+      <div class="zh" style="margin-top:6px">名词是砖，助词和接续词是水泥和钢筋。你已经是 N2，缺的不是单词，是把词组织成句子。这里只练能把句子撑起来的约 50 个功能词。</div>
+      <div class="row" style="margin-top:10px"><span class="badge ok">已掌握 ${nM}/50</span><span class="badge">练过 ${nP}</span><span class="badge">圈词 ${Object.keys(st.circled).length}</span><span class="badge">纠错 ${st.fix} 次</span></div>
+      <div class="muted" style="margin-top:6px">“已掌握”只在 D 里用这个词说出完整句子后才算，背词表不算。</div>
+    </div>
+    ${day<=2?skRule():''}
+    <div class="grid2">
+      ${[['A','A 骨架词','50 词 · 5 组 · 原声例句'],['B','B 对照阅读','先中文 → 再日文＋原声'],['C','C 高频轰炸','同一个词连听 20–30 段'],['D','D 裂变造句','先说 → 核对 → 盖上再说']].map(([k,t,d],i)=>`<button class="card sk-sec ${di>=0&&((di===0&&k==='A')||(di===1&&(k==='A'||k==='B'))||(di===2&&k==='C')||(di===3&&k==='D'))?'today':''}" data-sec="${k}"><div class="big">${t}</div><div class="muted">${d}</div></button>`).join('')}
+    </div>
+    <div class="card">
+      <div class="row"><b>7 日安排</b><span class="badge warn">我们的改编</span></div>
+      <div class="muted">视频只说了“先花 1–2 天弄熟骨架词，再进入七天练习”，没有逐日课表。下面是按它的三个动作排的建议，不规定每天几分钟，也不是“7 天学会日语”。</div>
+      ${SK_DAYS.map(([d,t],i)=>`<div class="day ${i===di?'on':''}"><b>第 ${d} 天</b> ${esc(t)}</div>`).join('')}
+      <div class="row" style="margin-top:8px">${st.start?`<span class="muted">今天是第 ${day} 天${day>7?'（一轮已完成，可重新开始）':''}</span><button class="btn" id="skDayM">‹</button><button class="btn" id="skDayP">›</button><button class="btn" id="skDayR">重新开始</button>`:`<button class="btn pri" id="skDayS">从今天开始第 1 天</button>`}</div>
+    </div>
+    <div class="card muted">方法来源：YouTube《不背单字学习法》（50 词骨架法）。英语付费 chunks 包不采用；例句音频都是例句库里已有的 Immersion Kit 动画/日剧原声，不用 TTS。</div>`;
+    $('#skBackMore').onclick=()=>{state.view.more='home';setTab('more')};
+    $$('[data-sec]').forEach(b=>b.onclick=()=>{state.view.skel={sec:b.dataset.sec};renderSkel();window.scrollTo(0,0)});
+    const shift=async n=>{st.start=addDays(st.start,n);await skSave();renderSkel()};
+    if($('#skDayS'))$('#skDayS').onclick=async()=>{st.start=today();await skSave();renderSkel()};
+    if($('#skDayM'))$('#skDayM').onclick=()=>skDay(st)>1&&shift(1);
+    if($('#skDayP'))$('#skDayP').onclick=()=>shift(-1);
+    if($('#skDayR'))$('#skDayR').onclick=async()=>{if(confirm('重新从第 1 天开始？（已掌握的词保留）')){st.start=today();await skSave();renderSkel()}};
+    return;
+  }
+  const head=(t)=>`<div class="row"><button class="btn" id="skHome">← 骨架</button><span class="big">${t}</span></div>`;
+  const bindHome=()=>$('#skHome').onclick=()=>{state.view.skel={sec:'home'};renderSkel();window.scrollTo(0,0)};
+
+  /* ---- A 骨架词 ---- */
+  if(v.sec==='A'){
+    const g=v.g||1, G=state.skel.groups;
+    const list=W.filter(w=>w.g===g);
+    main.innerHTML=head('A 骨架词')+`
+    <div class="chips">${Object.keys(G).map(k=>`<button class="chip ${+k===g?'on':''}" data-g="${k}">${k}. ${esc(G[k])}</button>`).join('')}</div>
+    ${skDay(st)<=2?skRule():''}
+    <div class="list card" style="padding:0">${list.map((w,i)=>`<button class="item" data-w="${i}">
+      <div class="row"><b class="jp">${esc(w.w)}</b>${skBadge(st,w.id)}${w.clips.length?`<span class="badge">🎬${w.clips.length}</span>`:''}</div>
+      <div class="zh">${esc(w.role)}</div><div class="muted">⚡ ${esc(w.reflex)}</div></button>`).join('')}</div>
+    <div class="muted">这组 ${list.filter(w=>st.mastered[w.id]).length}/${list.length} 已掌握。点开一个词：听原声例句、跟读评分，再去 D 用它说一句自己的话。</div>`;
+    bindHome();
+    $$('[data-g]').forEach(b=>b.onclick=()=>{state.view.skel={sec:'A',g:+b.dataset.g};renderSkel()});
+    const items=list.map(w=>({skel:true,key:'skel:'+w.id,word:'骨架词 · '+G[w.g],usage:w.w,usage_zh:w.role,reading:'',ja:'',
+      clips:w.clips.map(skClip).filter(Boolean),
+      head:`<div class="reflex">⚡ 条件反射：${esc(w.reflex)}</div>
+        <div style="margin-top:8px"><div class="jp">${esc(w.ex.ja)}</div><div class="zh">${esc(w.ex.zh)}</div><div class="muted">自编短句（无原声，自己读出来）</div></div>
+        <div class="row" style="margin-top:8px">${skBadge(st,w.id)||'<span class="muted">还没在 D 里用它造过句</span>'}<button class="btn pri" data-make="${w.id}">🗣 用它造句（D）</button></div>`,
+      back:()=>{state.view.skel={sec:'A',g};renderSkel()},
+      after:root=>{const b=root.querySelector('[data-make]');if(b)b.onclick=()=>{window.stopAuto();state.view.skel={sec:'D',mode:'make',wid:b.dataset.make,k:0,step:1,reads:0,from:'A',g};renderSkel();window.scrollTo(0,0)}},
+      onScore:async()=>{st.practiced[w.id]=(st.practiced[w.id]||0)+1;await skSave()}}));
+    items.forEach(x=>x._list=items);
+    $$('[data-w]').forEach(b=>b.onclick=()=>renderExDetail(items[+b.dataset.w],false));
+    return;
+  }
+
+  /* ---- B 对照阅读 ---- */
+  if(v.sec==='B'){
+    const S=state.skel.scenes, si=v.si||0, sc=S[si], k=Math.min(v.k||0,sc.lines.length-1), c=skClip(sc.lines[k]);
+    const shown=!!v.shown;
+    main.innerHTML=head('B 对照阅读')+`
+    <div class="chips">${S.map((s,i)=>`<button class="chip ${i===si?'on':''}" data-si="${i}">${esc(s.work.replace(/（.*?）/,''))}</button>`).join('')}</div>
+    <div class="card player" data-ci="0">
+      <div class="row"><span class="badge">🎬 ${esc(sc.work)}</span><span class="muted">第 ${k+1}/${sc.lines.length} 句</span></div>
+      ${c.img?`<img class="thumb" src="${esc(c.img)}" alt="" style="margin-top:8px">`:''}
+      <div class="muted" style="margin-top:8px">① 先读中文，想一想这个场景、这个情绪，日语会怎么说</div>
+      <div class="big">${esc(c.zh)}</div>
+      <div class="hidejp ${shown?'open':''}" id="bJa">${shown?`<div class="jp">${hlJa(c.ja,c.h)}</div><div class="muted">黄色是骨架词。不查词典：生词先靠场景猜。</div>`:'（日文已隐藏）'}</div>
+      ${shown?`<div class="row" style="margin-top:8px"><button class="btn" id="bPlay">🔁 再听原声</button></div>${recHTML(0)}`:`<button class="btn pri" id="bShow" style="margin-top:8px;width:100%">② 显示日文 ▶ 播放原声</button>`}
+    </div>
+    <div class="row"><button class="btn" id="bPrev" ${k<=0?'disabled':''}>‹ 上一句</button><button class="btn pri" id="bNext" ${k>=sc.lines.length-1?'disabled':''}>下一句 ›</button></div>
+    <div class="muted" style="margin-top:6px">同一部作品里的台词，按片段编号排列，不一定是连续对白。没有词典按钮是故意的。</div>`;
+    bindHome();
+    const play=()=>{window.stopAuto();PL.src=c.aud;PL.currentTime=0;PL.play().catch(()=>{})};
+    $$('[data-si]').forEach(b=>b.onclick=()=>{state.view.skel={sec:'B',si:+b.dataset.si,k:0};renderSkel()});
+    if($('#bShow'))$('#bShow').onclick=()=>{state.view.skel={...v,shown:true};renderSkel();play()};
+    if($('#bPlay')){$('#bPlay').onclick=play;bindRec(main,[c])}
+    const go=n=>{window.stopAuto();state.view.skel={sec:'B',si,k:n,shown:false};renderSkel()};
+    $('#bPrev').onclick=()=>go(k-1);$('#bNext').onclick=()=>go(k+1);
+    return;
+  }
+
+  /* ---- C 高频轰炸 ---- */
+  if(v.sec==='C'){
+    const cand=W.filter(w=>w.cluster.length>=8).sort((a,b)=>b.cluster.length-a.cluster.length);
+    const w=skWord(v.wid)||cand.find(x=>x.id==='kara_r')||cand[0];
+    const clips=w.cluster.map(skClip).filter(Boolean);
+    const hits=clips.reduce((p,c)=>p+(c.h||[]).length,0);
+    // 圈词：这一组里出现 ≥3 次的内容词（只出现一次的直接忽略）
+    const skSurf=new Set(['私','僕','君','彼','彼女','自分','今日','昨日','明日','今','何','誰','前','後','時々','俺','お前','貴様','奴','達','方','事','時','所','物','人']);
+    const cnt={};clips.forEach(c=>{const seen=new Set();(c.tk||[]).forEach(t=>{if(!Array.isArray(t))return;const [s,r]=t;if(!/[\u4e00-\u9fff]/.test(s)||!/[\u4e00-\u9fff々\u30a0-\u30ff]$/.test(s)||skSurf.has(s)||seen.has(s))return;seen.add(s);(cnt[s]=cnt[s]||{n:0,r,ex:c.ja}).n++})});
+    const freq=Object.entries(cnt).filter(([s,o])=>o.n>=3).sort((a,b)=>b[1].n-a[1].n);
+    main.innerHTML=head('C 高频轰炸')+`
+    <div class="muted">选一个骨架词：把含有它的短句原声连着听，模拟“同一个骨架在 10 页里出现 20–30 次”。</div>
+    <select id="cSel" style="margin-top:8px">${cand.map(x=>`<option value="${x.id}" ${x.id===w.id?'selected':''}>${esc(x.w)} · ${x.cluster.length} 段</option>`).join('')}</select>
+    <div class="card">
+      <div class="big">「${esc(w.w)}」 × ${clips.length} 段原声</div>
+      <div>这组里「${esc(w.w)}」一共出现 <b>${hits}</b> 次</div>
+      <div class="muted">⚡ ${esc(w.reflex)}</div>
+      <button class="btn pri" id="cGo" style="margin-top:8px;width:100%">▶ 进入连播（可设停顿、循环遍数）</button>
+      <div class="muted" style="margin-top:6px">建议：跟读停顿 2 秒、循环 2–3 遍，跟着小声说，不用看中文。</div>
+    </div>
+    <div class="card">
+      <div class="row"><b>圈词</b><span class="muted">这组里出现 ≥3 次的内容词，一次性的生词直接忽略</span></div>
+      ${skDay(st)<=2?'<div class="muted">📌 第 1–2 天先别圈，骨架词练熟再说。</div>':''}
+      <div class="chips">${freq.length?freq.map(([s,o])=>`<button class="chip ${st.circled[s]?'on':''}" data-circ="${esc(s)}">${st.circled[s]?'⭕ ':''}${esc(s)} ×${o.n}</button>`).join(''):'<span class="muted">这组里没有出现 ≥3 次的内容词。</span>'}</div>
+      <div class="muted">圈过的词会加入记忆本（Goldlist），到期在「复习」里出现。</div>
+    </div>`;
+    bindHome();
+    $('#cSel').onchange=e=>{state.view.skel={sec:'C',wid:e.target.value};renderSkel()};
+    $$('[data-circ]').forEach(b=>b.onclick=async()=>{const s=b.dataset.circ,o=cnt[s];if(st.circled[s])return;
+      const t=today(),g=state.user.gold;if(g.items.filter(i=>i.added===t&&i.round===1).length>=20){alert('今天记忆本清单已满 20 条');return}
+      g.items.push({id:uid(),jp:s,kana:o.r||'',zh:'',ex:o.ex,own:'',scene:'骨架·圈词（'+w.w+'）',round:1,added:t,due:addDays(t,g.interval),level:'new',history:[]});
+      st.circled[s]={d:t,from:w.id};await saveUser();await skSave();renderSkel()});
+    $('#cGo').onclick=()=>{const x={skel:true,noGold:true,key:'skelC:'+w.id,word:'高频轰炸',usage:`「${w.w}」× ${clips.length} 段`,usage_zh:`这组里「${w.w}」出现 ${hits} 次 · 黄色是骨架词`,reading:'',ja:'',clips,
+      head:'<div class="muted" style="margin-top:6px">连播控制在页面最下面：▶ 连播 · 跟读停顿 · 每词循环（整组循环几遍）。</div>',back:()=>{state.view.skel={sec:'C',wid:w.id};renderSkel()}};x._list=[x];renderExDetail(x,true)};
+    return;
+  }
+
+  /* ---- D 裂变造句 + 起手式 + 三步闭环 ---- */
+  if(v.sec==='D'){
+    if(!v.mode){
+      const F=state.skel.fission, FR=state.skel.frames;
+      main.innerHTML=head('D 裂变造句')+`
+      <div class="card"><b>三步闭环</b><div class="muted">① 不看答案，先用日语说出来（可录音）　② 对照地道说法，中式日语不算对　③ 盖上参考，凭记忆再大声说一遍。核对时先把范句大声读两遍，再模仿。</div></div>
+      <div class="card sk-ex" data-mode="twelve"><div class="row"><span class="badge">入门</span><b>12 句只换一处</b></div><div class="muted">りんごは赤いです → りんごを食べられません。每句只改一个助词或词尾，绿色是和上一句相比变了的地方。自查，无原声。</div></div>
+      ${F.map(f=>`<div class="card sk-ex" data-mode="fis" data-set="${f.id}"><div class="row"><span class="badge">裂变</span><b>${esc(f.base)}</b><span class="muted">${esc(f.zh)} · ${f.items.length} 句</span></div><div class="muted">${esc(f.note)}</div></div>`).join('')}
+      <div class="card sk-ex" data-mode="frame"><div class="row"><span class="badge">起手式</span><b>黄金起手式 ${FR.length} 个</b></div><div class="muted">${FR.map(f=>esc(f.f)).join('　')}<br>每个起手式：先练一句日常句（自查），再跟一句原声台词（③ 可录音评分）。</div></div>
+      <div class="card"><div class="row"><span class="badge">自由</span><b>用骨架词说自己的话</b></div><div class="muted">选一个词，用它说一句你自己的话。说出来并自查通过，这个词才算“已掌握”。</div>
+        <select id="dWord" style="margin-top:8px">${W.map(w=>`<option value="${w.id}">${st.mastered[w.id]?'✓ ':''}${esc(w.w)} — ${esc(w.role.slice(0,14))}</option>`).join('')}</select>
+        <button class="btn pri" id="dMake" style="margin-top:8px;width:100%">开始</button></div>`;
+      bindHome();
+      $$('[data-mode]').forEach(b=>b.onclick=()=>{state.view.skel={sec:'D',mode:b.dataset.mode,set:b.dataset.set,k:0,step:1,reads:0};renderSkel();window.scrollTo(0,0)});
+      $('#dMake').onclick=()=>{state.view.skel={sec:'D',mode:'make',wid:$('#dWord').value,k:0,step:1,reads:0};renderSkel()};
+      return;
+    }
+    // 组装题目
+    let items=[],ttl='';
+    if(v.mode==='twelve'){ttl='12 句只换一处';items=state.twelve.map((t,i)=>{const z=(state.skel.twelve||{})[t.n]||{};const prev=i?state.twelve[i-1].jp:'';
+      return {ja:t.jp,zh:z.zh||t.en,add:`#${t.n} ${t.en}`,sk:z.sk||[],prev,note:t.jp_note,same:prev===t.jp}})}
+    else if(v.mode==='fis'){const f=state.skel.fission.find(x=>x.id===v.set);ttl='裂变：'+f.base;items=f.items.map((t,i)=>({...t,prev:i?f.items[0].ja:'',note:i?'绿色是在起点句上加进去或改动的部分':'起点句'}))}
+    else if(v.mode==='frame'){ttl='黄金起手式';state.skel.frames.forEach(f=>{f.mine.forEach(m=>items.push({ja:m.ja,zh:m.zh,add:f.f+' · '+f.zh,sk:[],wrong:m.wrong,diff:m.diff,hlf:f.f}));f.clips.slice(0,1).forEach(r=>{const c=skClip(r);if(c&&c.aud)items.push({ja:c.ja,zh:c.zh,add:f.f+' · 原声台词',sk:[],clip:c})})})}
+    else if(v.mode==='make'){const w=skWord(v.wid);ttl='用「'+w.w+'」造句';items=[{ja:'',zh:`用「${w.w}」说一句你自己的话`,add:'⚡ '+w.reflex,sk:[w.id],make:w}]}
+    const k=Math.min(v.k||0,items.length), back=()=>{state.view.skel=v.from==='A'?{sec:'A',g:v.g}:{sec:'D'};renderSkel();window.scrollTo(0,0)};
+    if(k>=items.length){
+      main.innerHTML=`<div class="row"><button class="btn" id="dBack">← 返回</button><span class="big">${esc(ttl)}</span></div>
+      <div class="card"><div class="big">本组完成</div><div>说对 <b>${v.okN||0}</b> 句 · 纠错 <b>${v.fixN||0}</b> 次</div>
+      <div class="muted">纠错越多越好：每次被纠正都是一次进步。没说顺的句子明天再来一遍。</div>
+      <div class="row" style="margin-top:8px"><button class="btn pri" id="dAgain">再来一遍</button></div></div>`;
+      $('#dBack').onclick=back;$('#dAgain').onclick=()=>{state.view.skel={...v,k:0,step:1,reads:0,okN:0,fixN:0};renderSkel()};return;
+    }
+    const it=items[k], step=v.step||1, reads=v.reads||0, set=o=>{state.view.skel={...v,...o};renderSkel();window.scrollTo(0,0)};
+    const refHtml=it.clip?hlJa(it.ja,it.clip.h):it.hlf?esc(it.ja).replace(esc(it.hlf.replace(/[〜…]/g,'')),m=>`<mark class="sk">${m}</mark>`):skDiff(it.prev,it.ja);
+    const exs=it.make?it.make.clips.map(skClip).filter(Boolean):[];
+    main.innerHTML=`<div class="row"><button class="btn" id="dBack">← 返回</button><span class="big">${esc(ttl)}</span></div>
+    <div class="steps">${['先说','核对','盖上再说'].map((t,i)=>`<span class="${i+1===step?'on':i+1<step?'done':''}">${i+1} ${t}</span>`).join('')}</div>
+    <div class="card" id="dCard">
+      <div class="row"><span class="muted">${k+1}/${items.length}</span><span class="badge">${esc(it.add||'')}</span></div>
+      <div class="big" style="margin-top:6px">${esc(it.zh)}</div>
+      ${step===1?`<div class="muted" style="margin-top:8px">① 先不看答案，用日语大声说出来。说不出来也要硬说。</div>
+        ${it.prev&&!it.same?`<div class="muted">上一句：${esc(it.prev)}</div>`:''}
+        <div class="row" style="margin-top:8px"><button class="btn" id="qRec">🎙 录下来（可选）</button><button class="btn" id="qPlay" disabled>▶ 听自己</button><span class="muted" id="qSt"></span></div>
+        <button class="btn pri" id="dNext1" style="margin-top:10px;width:100%">② 我说完了，核对 ›</button>`:''}
+      ${step===2?`<div class="ref">${it.make?`<div class="muted">你的句子里要有「${esc(it.make.w)}」，意思清楚、助词对。对照下面的地道用法：</div><div class="jp" style="margin-top:6px">${esc(it.make.ex.ja)}</div><div class="zh">${esc(it.make.ex.zh)}（自编，无原声）</div>`:`<div class="jp big">${refHtml}</div>`}
+        ${it.prev?(it.same?'<div class="muted">日语和上一句完全一样：日语没有复数变化。</div>':`<div class="muted">上一句：${esc(it.prev)}</div>`):''}
+        ${it.note?`<div class="muted" style="margin-top:6px">${esc(it.note)}</div>`:''}
+        ${it.wrong?`<div class="wrong">✗ 中式日语：${esc(it.wrong)}</div><div class="muted">${esc(it.diff||'')}</div>`:''}
+        ${it.clip?`${it.clip.img?`<img class="thumb" src="${esc(it.clip.img)}" alt="" style="margin-top:8px">`:''}<div class="muted">🎬 ${esc(it.clip.work)} · 原声</div><button class="btn" id="dOrig">▶ 原声</button>`:''}
+        ${exs.map((c,i)=>`<div class="ex"><div class="jp">${hlJa(c.ja,c.h)}</div><div class="zh">${esc(c.zh)}</div><div class="row"><span class="muted">🎬 ${esc(c.work)}</span><button class="btn" data-exp="${i}">▶ 原声</button></div></div>`).join('')}
+        </div>
+        <div class="muted" style="margin-top:8px">先看着参考大声读两遍，让嘴巴记住节奏，再模仿。</div>
+        <div class="row" style="margin-top:6px"><button class="btn" id="dRead">🗣 读了一遍（${reads}/2）</button></div>
+        <button class="btn pri" id="dNext2" style="margin-top:10px;width:100%" ${reads<2?'disabled':''}>③ 盖上参考，再说一遍 ›</button>`:''}
+      ${step===3?`<div class="hidejp">（参考已盖上）</div>
+        <div class="muted" style="margin-top:6px">③ 凭记忆把${it.make?'你自己的句子（改正后）':'这句'}再大声说一遍。</div>
+        ${it.clip?`<div class="muted">这句有原声，可以录音评分（内容／语调／节奏）：</div>${recHTML(0)}`:'<div class="muted">这句没有原声，不评分，自己判断。</div>'}
+        <div class="row" style="margin-top:10px"><button class="btn pri" id="dOk" style="flex:1">✓ 说对了</button><button class="btn warn" id="dFix" style="flex:1">✗ 没说对（记一次纠错）</button></div>
+        <button class="btn" id="dPeek" style="margin-top:8px">偷看参考</button><div id="dPeekBox"></div>`:''}
+    </div>`;
+    $('#dBack').onclick=()=>{window.stopAuto();back()};
+    if(step===1){
+      $('#dNext1').onclick=async()=>{it.sk.forEach(id=>st.practiced[id]=(st.practiced[id]||0)+1);await skSave();set({step:2,reads:0})};
+      quickRec($('#qRec'),$('#qPlay'),$('#qSt'));
+    }
+    if(step===2){
+      const playC=c=>{window.stopAuto();PL.src=c.aud;PL.currentTime=0;PL.play().catch(()=>{})};
+      if($('#dOrig'))$('#dOrig').onclick=()=>playC(it.clip);
+      $$('[data-exp]').forEach(b=>b.onclick=()=>playC(exs[+b.dataset.exp]));
+      $('#dRead').onclick=()=>set({reads:reads+1});
+      $('#dNext2').onclick=()=>{window.stopAuto();set({step:3})};
+    }
+    if(step===3){
+      if(it.clip)bindRec($('#dCard'),[it.clip]);
+      $('#dPeek').onclick=()=>{$('#dPeekBox').innerHTML=`<div class="jp" style="margin-top:6px">${it.make?esc(it.make.ex.ja):refHtml}</div>`};
+      $('#dOk').onclick=async()=>{window.stopAuto();const t=today();it.sk.forEach(id=>{if(!st.mastered[id])st.mastered[id]=t});st.ok++;await skSave();set({k:k+1,step:1,reads:0,okN:(v.okN||0)+1})};
+      $('#dFix').onclick=async()=>{window.stopAuto();st.fix++;await skSave();set({k:k+1,step:1,reads:0,fixN:(v.fixN||0)+1})};
+    }
+    return;
+  }
+}
+function quickRec(bR,bP,stat){ // 第①步的随手录音：只存在内存，不评分
+  let mr=null,blob=null;
+  bR.onclick=async()=>{
+    if(mr&&mr.state==='recording'){mr.stop();return}
+    if(!navigator.mediaDevices||!window.MediaRecorder){stat.textContent='这个浏览器不支持录音';return}
+    window.stopAuto();let s;try{s=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){stat.textContent='没有麦克风权限';return}
+    const ch=[];mr=new MediaRecorder(s);mr.ondataavailable=e=>{if(e.data&&e.data.size)ch.push(e.data)};
+    mr.onstop=()=>{s.getTracks().forEach(t=>t.stop());blob=new Blob(ch,{type:mr.mimeType||'audio/mp4'});bR.textContent='🎙 重录';bP.disabled=false;stat.textContent='';mr=null};
+    mr.start();bR.textContent='⏹ 停止';stat.textContent='录音中…';setTimeout(()=>{if(mr&&mr.state==='recording')mr.stop()},20000)};
+  bP.onclick=()=>{if(!blob)return;window.stopAuto();PL.src=URL.createObjectURL(blob);PL.play().catch(()=>{})};
+}
+
 function render(){
   if(!state.ex){main.innerHTML='<div class="empty">加载中…</div>';return}
-  ({ex:renderEx,gold:renderGold,drill:renderDrill,review:renderReview,more:renderMore})[state.tab]();
+  ({ex:renderEx,gold:renderGold,drill:renderDrill,review:renderReview,more:renderMore,skel:renderSkel})[state.tab]();
 }
 
 boot().catch(e=>{main.innerHTML=`<div class="empty">加载失败：${esc(e.message)}</div>`;console.error(e)});
