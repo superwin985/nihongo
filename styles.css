@@ -66,3 +66,29 @@ button.sk-sec.today{border:2px solid var(--brand)}
 .ex{margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
 .btn:disabled{opacity:.45}
 .card>button.item{display:block;width:100%;text-align:left;border:0;background:transparent;padding:4px 0;font:inherit;color:inherit;cursor:pointer}
+/* 数字桩 */
+.pg-top{font-size:15px}
+.pg-tabs{margin:10px 0}
+.pg-row{border-top:1px solid var(--line);padding:6px 0}
+.pg-head{display:flex;align-items:center;gap:10px;width:100%;border:0;background:transparent;padding:4px 0;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.pg-no{flex:0 0 34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;background:#efeae1}
+.pg-obj{flex:1;font-size:15px}
+.pg-w{font-size:17px;font-weight:700;color:var(--brand)}
+.pg-assoc{padding:2px 0 2px 44px;font-size:14px;color:var(--muted)}
+.pg-row.open{background:#fbf8f1;border-radius:10px}
+.pg-detail{padding:6px 0 6px 8px}
+.pg-clip{cursor:pointer}
+.pg-bignum{font-size:84px;font-weight:800;text-align:center;line-height:1.1;color:var(--brand);margin:6px 0}
+.pg-ans{margin-top:6px;padding:10px;border-radius:10px;background:#faf7f0}
+.pg-ansline{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pg-ans .pg-assoc{padding-left:0}
+.pg-grid{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;margin-top:6px}
+.pg-cell{aspect-ratio:1/1;border:0;border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;font:inherit;font-size:11px;line-height:1.1;padding:0;color:#333;background:#e6e1d8}
+.pg-cell span{font-size:10px}
+.pg-cell.l0,.l0.pg-no{background:#e6e1d8}
+.pg-cell.l1,.l1.pg-no{background:#f5b7b1;color:#7b1e14}
+.pg-cell.l2,.l2.pg-no{background:#fbe3a1}
+.pg-cell.l3,.l3.pg-no{background:#bfe3cc}
+.pg-cell.l4,.l4.pg-no{background:#2e8b57;color:#fff}
+.pg-legend{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;font-size:12px;color:var(--muted)}
+.pg-legend i{display:inline-block;width:12px;height:12px;aspect-ratio:auto;vertical-align:-2px;margin-right:3px;border-radius:3px}

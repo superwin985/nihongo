@@ -584,7 +584,7 @@ function renderMore(){
   const sub=state.view.more||'home';
   if(sub==='home'){
     main.innerHTML=`
-    <div class="card skel-entry"><button class="item" id="skelGo"><div class="row"><span class="big">🦴 骨架</span><span class="badge">新</span></div><div class="muted">50 个功能词撑起句子：骨架词 · 对照阅读 · 高频重复 · 裂变造句</div></button></div>
+    <div class="card skel-entry"><button class="item" id="skelGo"><div class="row"><span class="big">🦴 骨架</span><span class="badge">新</span></div><div class="muted">50 个功能词撑起句子：骨架词 · 对照阅读 · 高频重复 · 裂变造句 · 数字桩</div></button></div>
     <div class="card"><button class="item" id="twelve"><div class="big">12 金句解构</div><div class="muted">英×日×中对照</div></button></div>
     <div class="card"><button class="item" id="shadow"><div class="big">跟读（海绵盲听）</div><div class="muted">常速 / 70% 慢速 · 已压缩音频</div></button></div>
     <div class="card"><button class="item" id="bak"><div class="big">备份 / 导入</div><div class="muted">导出 JSON（含记忆本、抢答、我加的）</div></button></div>
@@ -641,6 +641,27 @@ function renderMore(){
   }
 }
 
+/* ========== 数字桩：1–50 号数字桩 ↔ 50 个骨架词 ========== */
+const PG={st:null};
+const PG_LV=['没练过','薄弱','记过 1 次','较熟','熟'];
+async function pgLoad(){if(!PG.st){let s=null;try{s=await kvGet('peg')}catch(e){}PG.st=Object.assign({n:{}},s||{});PG.st.n=PG.st.n||{}}return PG.st}
+async function pgSave(){try{await kvSet('peg',PG.st)}catch(e){}}
+const pgS=(P,n)=>P.n[n]||{};
+function pgLvl(P,n){const s=pgS(P,n);if(!s.seen)return 0;if(s.weak)return 1;const k=s.streak||0;return k>=3?4:k===2?3:k===1?2:1}
+function pgNext(q,P,mode,lo,hi){ // 选下一个号：顺序/倒序循环；随机按薄弱加权，避开最近出现过的
+  const inR=n=>n>=lo&&n<=hi;
+  if(mode!=='rand'){
+    const ord=q.order||[];
+    if(q.cur==null)return ord[0];let i=ord.indexOf(q.cur);if(i<0)i=mode==='rev'?ord.length:0;
+    for(let k=1;k<=ord.length;k++){const n=ord[(i+k)%ord.length];if(!q.again.includes(n)||ord.length<3)return n}
+    return ord[(i+1)%ord.length];
+  }
+  let pool=[];for(let n=lo;n<=hi;n++)pool.push(n);
+  let cand=pool.filter(n=>n!==q.cur&&!q.recent.slice(-2).includes(n));if(!cand.length)cand=pool.filter(n=>n!==q.cur);if(!cand.length)cand=pool;
+  const wt=cand.map(n=>{const s=pgS(P,n),l=pgLvl(P,n);let w=l===0?3:l===1?5:l===2?2.5:l===3?1.5:1;if(s.weak)w+=2;if(q.seen[n])w*=0.6;return w});
+  let r=Math.random()*wt.reduce((a,b)=>a+b,0);for(let i=0;i<cand.length;i++){r-=wt[i];if(r<=0)return cand[i]}return cand[cand.length-1];
+}
+
 /* ========== 骨架：50 功能词骨架法（日语版，改编自视频《不背单字学习法》） ========== */
 const SK={st:null};
 async function skLoad(){if(!SK.st){let s=null;try{s=await kvGet('skel')}catch(e){}SK.st=Object.assign({practiced:{},mastered:{},circled:{},start:null,fix:0,ok:0},s||{})}return SK.st}
@@ -672,6 +693,7 @@ async function renderSkel(){
   if(v.sec==='home'){
     const day=skDay(st), di=day<=0?-1:day<=2?0:day<=4?1:day<=6?2:3;
     main.innerHTML=`<button class="btn" id="skBackMore">← 更多</button>
+    <button class="btn pri pg-top" id="skPeg" style="width:100%;margin-top:8px">🔢 数字桩（1–50 号 ↔ 50 个骨架词）</button>
     <div class="card">
       <div class="big">🦴 先骨架，后砖块</div>
       <div class="zh" style="margin-top:6px">名词是砖，助词和接续词是水泥和钢筋。你已经是 N2，缺的不是单词，是把词组织成句子。这里只练能把句子撑起来的约 50 个功能词。</div>
@@ -680,7 +702,7 @@ async function renderSkel(){
     </div>
     ${day<=2?skRule():''}
     <div class="grid2">
-      ${[['A','A 骨架词','50 词 · 5 组 · 原声例句'],['B','B 对照阅读','先中文 → 再日文＋原声'],['C','C 高频轰炸','同一个词连听 20–30 段'],['D','D 裂变造句','先说 → 核对 → 盖上再说']].map(([k,t,d],i)=>`<button class="card sk-sec ${di>=0&&((di===0&&k==='A')||(di===1&&(k==='A'||k==='B'))||(di===2&&k==='C')||(di===3&&k==='D'))?'today':''}" data-sec="${k}"><div class="big">${t}</div><div class="muted">${d}</div></button>`).join('')}
+      ${[['A','A 骨架词','50 词 · 5 组 · 原声例句'],['B','B 对照阅读','先中文 → 再日文＋原声'],['C','C 高频轰炸','同一个词连听 20–30 段'],['D','D 裂变造句','先说 → 核对 → 盖上再说'],['E','E 数字桩','数字桩 ↔ 骨架词 · 挂桩 · 抽桩']].map(([k,t,d],i)=>`<button class="card sk-sec ${di>=0&&((di===0&&k==='A')||(di===1&&(k==='A'||k==='B'))||(di===2&&k==='C')||(di===3&&k==='D'))?'today':''}" data-sec="${k}"><div class="big">${t}</div><div class="muted">${d}</div></button>`).join('')}
     </div>
     <div class="card">
       <div class="row"><b>7 日安排</b><span class="badge warn">我们的改编</span></div>
@@ -690,6 +712,7 @@ async function renderSkel(){
     </div>
     <div class="card muted">方法来源：YouTube《不背单字学习法》（50 词骨架法）。英语付费 chunks 包不采用；例句音频都是例句库里已有的 Immersion Kit 动画/日剧原声，不用 TTS。</div>`;
     $('#skBackMore').onclick=()=>{state.view.more='home';setTab('more')};
+    $('#skPeg').onclick=()=>{state.view.skel={sec:'E'};renderSkel();window.scrollTo(0,0)};
     $$('[data-sec]').forEach(b=>b.onclick=()=>{state.view.skel={sec:b.dataset.sec};renderSkel();window.scrollTo(0,0)});
     const shift=async n=>{st.start=addDays(st.start,n);await skSave();renderSkel()};
     if($('#skDayS'))$('#skDayS').onclick=async()=>{st.start=today();await skSave();renderSkel()};
@@ -867,6 +890,134 @@ async function renderSkel(){
       $('#dPeek').onclick=()=>{$('#dPeekBox').innerHTML=`<div class="jp" style="margin-top:6px">${it.make?esc(it.make.ex.ja):refHtml}</div>`};
       $('#dOk').onclick=async()=>{window.stopAuto();const t=today();it.sk.forEach(id=>{if(!st.mastered[id])st.mastered[id]=t});st.ok++;await skSave();set({k:k+1,step:1,reads:0,okN:(v.okN||0)+1})};
       $('#dFix').onclick=async()=>{window.stopAuto();st.fix++;await skSave();set({k:k+1,step:1,reads:0,fixN:(v.fixN||0)+1})};
+    }
+    return;
+  }
+  /* ---- E 数字桩 ---- */
+  if(v.sec==='E'){
+    const P=await pgLoad(), G=state.skel.groups;
+    const tab=v.tab||'list';
+    const wordOf=n=>W[n-1];
+    const headE='<div class="row"><button class="btn" id="skHome">← 骨架</button><span class="big">🔢 E 数字桩</span></div>'
+      +'<div class="seg pg-tabs">'+[['list','🔗 挂桩'],['quiz','🎯 抽桩'],['grid','📊 进度']].map(([k,t])=>'<button class="'+(tab===k?'on':'')+'" data-ptab="'+k+'">'+t+'</button>').join('')+'</div>';
+    const bindTabs=()=>{bindHome();$$('[data-ptab]').forEach(b=>b.onclick=()=>{window.stopAuto();state.view.skel={sec:'E',tab:b.dataset.ptab};renderSkel();window.scrollTo(0,0)})};
+    const gridHtml=(clickable)=>'<div class="pg-grid">'+W.map((w,i)=>{const n=i+1,l=pgLvl(P,n);return '<'+(clickable?'button':'div')+' class="pg-cell l'+l+'" '+(clickable?'data-pn="'+n+'"':'')+' title="'+n+' '+esc(w.peg)+' '+esc(w.w)+'"><b>'+n+'</b><span>'+esc(w.pegEmoji||'')+'</span></'+(clickable?'button':'div')+'>'}).join('')+'</div>'
+      +'<div class="pg-legend">'+PG_LV.map((t,i)=>'<span><i class="pg-cell l'+i+'"></i>'+t+'</span>').join('')+'</div>';
+    const sum=(()=>{const c=[0,0,0,0,0];for(let n=1;n<=50;n++)c[pgLvl(P,n)]++;return c})();
+    const clipsOf=w=>w.clips.map(skClip).filter(c=>c&&c.aud);
+    const clipCard=(c,i)=>'<div class="ex pg-clip" data-ci="'+i+'">'
+      +(c.img?'<img class="thumb" loading="lazy" src="'+esc(c.img)+'" alt="">':'')
+      +'<div class="jp">▶ '+hlJa(c.ja,c.h)+'</div><div class="zh">'+esc(c.zh)+'</div>'
+      +'<div class="muted">🎬 '+esc(c.work)+' · 原声音频 · 点这里播放</div>'+recHTML(i)+'</div>';
+    const playOn=(el,c)=>{el.onclick=e=>{if(e.target.closest('.rec')||e.target.closest('button'))return;window.stopAuto();PL.src=c.aud;PL.currentTime=0;PL.play().catch(()=>{})}};
+
+    if(tab==='list'){
+      const g=v.g||0, open=v.open||0;
+      const groups=g?[g]:[1,2,3,4,5];
+      let h=headE+'<div class="muted">把 1–50 号数字桩和 50 个骨架词一对一挂起来。先看桩物，想联想画面，再说出日语词。点一行展开：用法说明和原声例句。</div>'
+        +'<div class="chips"><button class="chip '+(g===0?'on':'')+'" data-pg="0">全部</button>'+[1,2,3,4,5].map(k=>'<button class="chip '+(g===k?'on':'')+'" data-pg="'+k+'">'+(k*10-9)+'–'+(k*10)+'</button>').join('')+'</div>';
+      groups.forEach(k=>{
+        h+='<div class="card pg-group" style="padding:6px 10px"><div class="muted" style="padding:4px 0"><b>'+(k*10-9)+'–'+(k*10)+'</b> · '+esc(G[k])+'</div>';
+        W.forEach((w,i)=>{const n=i+1;if(w.g!==k)return;const l=pgLvl(P,n);
+          h+='<div class="pg-row '+(open===n?'open':'')+'"><button class="pg-head" data-prow="'+n+'"><span class="pg-no l'+l+'">'+n+'</span>'
+            +'<span class="pg-obj">'+esc(w.pegEmoji||'')+' '+esc(w.peg)+'</span><span class="jp pg-w">'+esc(w.w)+'</span></button>'
+            +'<div class="pg-assoc">💭 '+esc(w.pegImg)+'</div>';
+          if(open===n){const cs=clipsOf(w);
+            h+='<div class="pg-detail"><div class="zh">📖 '+esc(w.role)+'</div><div class="muted">⚡ '+esc(w.reflex)+'</div>'
+              +'<div class="ex"><div class="jp">'+esc(w.ex.ja)+'</div><div class="zh">'+esc(w.ex.zh)+'</div><div class="muted">自编短句（无原声）</div></div>'
+              +(cs.length?cs.map(clipCard).join(''):'<div class="muted">这个词暂时没有原声片段。</div>')+'</div>'}
+          h+='</div>'});
+        h+='</div>'});
+      main.innerHTML=h+'<button class="btn pri" id="pgToQuiz" style="width:100%">🎯 去抽桩测验</button>';
+      bindTabs();
+      $$('[data-pg]').forEach(b=>b.onclick=()=>{state.view.skel={sec:'E',tab:'list',g:+b.dataset.pg};renderSkel()});
+      $$('[data-prow]').forEach(b=>b.onclick=()=>{const n=+b.dataset.prow;window.stopAuto();state.view.skel={...v,tab:'list',open:open===n?0:n};renderSkel();
+        if(open!==n){const e=$('[data-prow="'+n+'"]');if(e)e.scrollIntoView({block:'start'})}});
+      if(open){const cs=clipsOf(wordOf(open));
+        $$('.pg-clip').forEach((el,i)=>playOn(el,cs[i]));
+        bindRec($('.pg-detail'),cs)}
+      $('#pgToQuiz').onclick=()=>{state.view.skel={sec:'E',tab:'quiz',range:g||'all'};renderSkel();window.scrollTo(0,0)};
+      return;
+    }
+
+    if(tab==='grid'){
+      const tot=k=>Object.values(P.n).reduce((a,s)=>a+(s[k]||0),0);
+      main.innerHTML=headE+'<div class="card">'+gridHtml(true)
+        +'<div class="row" style="margin-top:8px">'+PG_LV.map((t,i)=>'<span class="badge">'+t+' '+sum[i]+'</span>').join('')+'</div>'
+        +'<div class="muted" style="margin-top:6px">规则：抽桩后自评「记住了」连续 1 次＝记过 1 次，连续 2 次＝较熟，连续 3 次以上＝熟；「没记住」变薄弱，之后随机抽时会更常抽到。点格子看这一号。</div>'
+        +'<div class="row" style="margin-top:6px"><span class="muted">累计：记住了 '+tot('ok')+' 次 · 没记住 '+tot('miss')+' 次</span><button class="btn" id="pgReset">清空进度</button></div></div>';
+      bindTabs();
+      $$('[data-pn]').forEach(b=>b.onclick=()=>{const n=+b.dataset.pn;state.view.skel={sec:'E',tab:'list',g:Math.ceil(n/10),open:n};renderSkel();const e=$('[data-prow="'+n+'"]');if(e)e.scrollIntoView({block:'start'})});
+      $('#pgReset').onclick=async()=>{if(confirm('清空数字桩的全部进度？')){PG.st={n:{},mode:P.mode,range:P.range};await pgSave();renderSkel()}};
+      return;
+    }
+
+    /* 抽桩 quiz */
+    const mode=P.mode||'rand', range=v.range||P.range||'all';
+    const lo=range==='all'?1:(+range)*10-9, hi=range==='all'?50:(+range)*10;
+    const q=v.q, MN={seq:'顺序',rev:'倒序',rand:'随机'};
+    const opts='<div class="card pg-opt"><div class="row"><span class="muted">顺序</span>'+[['seq','顺序'],['rev','倒序'],['rand','随机']].map(([k,t])=>'<button class="chip '+(mode===k?'on':'')+'" data-pm="'+k+'">'+t+'</button>').join('')+'</div>'
+      +'<div class="row" style="margin-top:6px"><span class="muted">范围</span><button class="chip '+(range==='all'?'on':'')+'" data-pr="all">1–50</button>'+[1,2,3,4,5].map(k=>'<button class="chip '+(String(range)===String(k)?'on':'')+'" data-pr="'+k+'">'+(k*10-9)+'–'+(k*10)+'</button>').join('')+'</div></div>';
+    const bindOpts=()=>{
+      $$('[data-pm]').forEach(b=>b.onclick=async()=>{P.mode=b.dataset.pm;await pgSave();renderSkel()});
+      $$('[data-pr]').forEach(b=>b.onclick=async()=>{P.range=b.dataset.pr;await pgSave();state.view.skel={sec:'E',tab:'quiz',range:b.dataset.pr};renderSkel()});
+    };
+    if(!q){
+      const weak=[];for(let n=lo;n<=hi;n++)if(pgS(P,n).weak)weak.push(n);
+      main.innerHTML=headE+opts
+        +'<div class="card"><div class="big">🎯 抽桩</div>'
+        +'<div class="muted" style="margin-top:6px">看到数字 → 先在心里想出桩物、联想画面和日语词 → 点「想好了」核对 → 听一段原声跟读（可录音评分）→ 自评「记住了 / 没记住」。没记住的号会在本轮更常出现。</div>'
+        +'<div class="muted">范围 '+lo+'–'+hi+' · '+MN[mode]+(weak.length?' · 薄弱 '+weak.length+' 个：'+weak.join('、'):'')+'</div>'
+        +'<button class="btn pri" id="pgStart" style="margin-top:10px;width:100%">开始抽桩</button></div>'
+        +'<div class="card">'+gridHtml(false)+'</div>';
+      bindTabs();bindOpts();
+      $('#pgStart').onclick=()=>{const s={recent:[],again:[],done:0,okN:0,missN:0,seen:{},cur:null,order:mode==='rand'?null:Array.from({length:hi-lo+1},(_,i)=>mode==='rev'?hi-i:lo+i)};
+        s.cur=pgNext(s,P,mode,lo,hi);state.view.skel={sec:'E',tab:'quiz',range,q:{...s,step:1,ci:0}};renderSkel();window.scrollTo(0,0)};
+      return;
+    }
+    const n=q.cur, w=wordOf(n), s=pgS(P,n), step=q.step||1;
+    const cs=clipsOf(w), ci=Math.min(q.ci||0,Math.max(0,cs.length-1)), c=cs[ci];
+    const setQ=o=>{state.view.skel={...v,q:{...q,...o}};renderSkel()};
+    main.innerHTML='<div class="row"><button class="btn" id="pgQuit">← 结束本轮</button><span class="big">🎯 抽桩</span><span class="muted">本轮 '+q.done+' 题 · ✓'+q.okN+' ✗'+q.missN+'</span></div>'
+    +'<div class="steps">'+['① 看到数字，先想','② 核对＋原声跟读','③ 自评'].map((t,i)=>'<span class="'+(i+1===step||(step===2&&i===2)?'on':i+1<step?'done':'')+'">'+t+'</span>').join('')+'</div>'
+    +'<div class="card pg-quiz" id="pgCard">'
+      +'<div class="row"><span class="muted">'+lo+'–'+hi+' · '+MN[mode]+'</span>'+(pgLvl(P,n)?'<span class="badge">'+PG_LV[pgLvl(P,n)]+'</span>':'')+(s.weak?'<span class="badge warn">薄弱</span>':'')+(q.re?'<span class="badge warn">🔁 再来一次</span>':'')+'</div>'
+      +'<div class="pg-bignum">'+n+'</div>'
+      +(step===1?'<div class="muted" style="text-align:center">先想：'+n+' 号的桩物是什么？画面是什么？挂的是哪个日语词？最好再用它说一句话。</div><button class="btn pri" id="pgReveal" style="margin-top:12px;width:100%">想好了 ›</button>':'')
+      +(step>=2?'<div class="pg-ans"><div class="pg-ansline"><span class="pg-obj big">'+esc(w.pegEmoji||'')+' '+esc(w.peg)+'</span><span class="muted">→</span><span class="jp big pg-w">'+esc(w.w)+'</span></div>'
+          +'<div class="pg-assoc">💭 '+esc(w.pegImg)+'</div><div class="zh" style="margin-top:4px">📖 '+esc(w.role)+'</div></div>'
+        +(c?'<div class="pg-clip" style="margin-top:10px">'+(c.img?'<img class="thumb" src="'+esc(c.img)+'" alt="">':'')
+          +'<div class="jp">▶ '+hlJa(c.ja,c.h)+'</div><div class="zh">'+esc(c.zh)+'</div>'
+          +'<div class="muted">🎬 '+esc(c.work)+' · 原声音频 · 点这里播放</div>'
+          +'<div class="row" style="margin-top:6px"><button class="btn" id="pgPlay">▶ 播放原声</button>'+(cs.length>1?'<button class="btn" id="pgOther">换一段（'+(ci+1)+'/'+cs.length+'）</button>':'')+'</div>'
+          +recHTML(ci)+'</div>':'<div class="muted" style="margin-top:8px">这个词暂时没有原声片段，自己读一遍。</div>')
+        +'<div class="muted" style="margin-top:10px">刚才想对了吗？桩物、画面、日语词都对才算记住。</div>'
+        +'<div class="row" style="margin-top:6px"><button class="btn pri" id="pgOk" style="flex:1">✓ 记住了</button><button class="btn warn" id="pgMiss" style="flex:1">✗ 没记住</button></div>':'')
+    +'</div><div class="card">'+gridHtml(false)+'</div>';
+    $('#pgQuit').onclick=()=>{window.stopAuto();state.view.skel={sec:'E',tab:'quiz',range};renderSkel()};
+    if(step===1){$('#pgReveal').onclick=()=>setQ({step:2})}
+    if(step>=2){
+      if(c){
+        playOn($('.pg-clip'),c);
+        $('#pgPlay').onclick=()=>{window.stopAuto();PL.src=c.aud;PL.currentTime=0;PL.play().catch(()=>{})};
+        if($('#pgOther'))$('#pgOther').onclick=()=>{window.stopAuto();setQ({ci:(ci+1)%cs.length})};
+        bindRec($('#pgCard'),cs);
+      }
+      const mark=async ok=>{window.stopAuto();const t=today(),x=P.n[n]||(P.n[n]={});
+        x.seen=(x.seen||0)+1;x.last=t;
+        if(ok){x.ok=(x.ok||0)+1;x.streak=(x.streak||0)+1;if(x.streak>=2)x.weak=false}else{x.miss=(x.miss||0)+1;x.streak=0;x.weak=true}
+        await pgSave();
+        const nq={...q,done:q.done+1,okN:q.okN+(ok?1:0),missN:q.missN+(ok?0:1),seen:{...q.seen,[n]:1},recent:[...q.recent,n].slice(-3),again:[...q.again]};
+        if(!ok){nq.again.push(n);if(Math.random()<0.5)nq.again.push(n)} // 没记住：本轮之后再出现，一半机会多放一次
+        else nq.again=nq.again.filter(m=>m!==n||Math.random()<0.3);
+        let nx=null,re=false;
+        const cand=nq.again.filter(m=>m!==n);
+        if(cand.length&&(Math.random()<0.45||nq.again.length>=3)){const j=Math.floor(Math.random()*cand.length);nx=cand[j];nq.again.splice(nq.again.indexOf(nx),1);re=true}
+        if(nx==null)nx=pgNext(nq,P,mode,lo,hi);
+        Object.assign(nq,{cur:nx,re,step:1,ci:0});
+        state.view.skel={...v,q:nq};renderSkel();window.scrollTo(0,0)};
+      $('#pgOk').onclick=()=>mark(true);
+      $('#pgMiss').onclick=()=>mark(false);
     }
     return;
   }
