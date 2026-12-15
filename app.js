@@ -38,7 +38,7 @@ function setTab(tab){window.stopAuto();
 $('#nav').onclick=e=>{const b=e.target.closest('button[data-tab]');if(b)setTab(b.dataset.tab)};
 
 async function boot(){
-  if('serviceWorker' in navigator){try{await navigator.serviceWorker.register('./sw.js')}catch(e){}}
+  if('serviceWorker' in navigator){try{const hadCtl=!!navigator.serviceWorker.controller;let rl=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(hadCtl&&!rl){rl=true;location.reload()}});const reg=await navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'});reg.update().catch(()=>{});document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')reg.update().catch(()=>{})})}catch(e){}}
   await loadUser();
   const [ex,twelve,goldSeed,drillSeed,segs,tips]=await Promise.all([
     loadJSON('data_ex.json'),loadJSON('twelve.json'),loadJSON('gold_seed.json'),
