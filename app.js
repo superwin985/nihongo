@@ -920,7 +920,7 @@ async function renderSkel(){
         h+='<div class="card pg-group" style="padding:6px 10px"><div class="muted" style="padding:4px 0"><b>'+(k*10-9)+'–'+(k*10)+'</b> · '+esc(G[k])+'</div>';
         W.forEach((w,i)=>{const n=i+1;if(w.g!==k)return;const l=pgLvl(P,n);
           h+='<div class="pg-row '+(open===n?'open':'')+'"><button class="pg-head" data-prow="'+n+'"><span class="pg-no l'+l+'">'+n+'</span>'
-            +'<span class="pg-obj">'+esc(w.pegEmoji||'')+' '+esc(w.peg)+'</span><span class="jp pg-w">'+esc(w.w)+'</span></button>'
+            +'<span class="pg-obj">'+esc(w.pegEmoji||'')+' '+esc(w.peg)+(w.pegJa?' <span class="jp muted" style="font-size:.85em">'+esc(w.pegJa)+'</span>':'')+'</span><span class="jp pg-w">'+esc(w.w)+'</span></button>'
             +'<div class="pg-assoc">💭 '+esc(w.pegImg)+'</div>';
           if(open===n){const cs=clipsOf(w);
             h+='<div class="pg-detail"><div class="zh">📖 '+esc(w.role)+'</div><div class="muted">⚡ '+esc(w.reflex)+'</div>'
@@ -984,7 +984,7 @@ async function renderSkel(){
       +'<div class="row"><span class="muted">'+lo+'–'+hi+' · '+MN[mode]+'</span>'+(pgLvl(P,n)?'<span class="badge">'+PG_LV[pgLvl(P,n)]+'</span>':'')+(s.weak?'<span class="badge warn">薄弱</span>':'')+(q.re?'<span class="badge warn">🔁 再来一次</span>':'')+'</div>'
       +'<div class="pg-bignum">'+n+'</div>'
       +(step===1?'<div class="muted" style="text-align:center">先想：'+n+' 号的桩物是什么？画面是什么？挂的是哪个日语词？最好再用它说一句话。</div><button class="btn pri" id="pgReveal" style="margin-top:12px;width:100%">想好了 ›</button>':'')
-      +(step>=2?'<div class="pg-ans"><div class="pg-ansline"><span class="pg-obj big">'+esc(w.pegEmoji||'')+' '+esc(w.peg)+'</span><span class="muted">→</span><span class="jp big pg-w">'+esc(w.w)+'</span></div>'
+      +(step>=2?'<div class="pg-ans"><div class="pg-ansline"><span class="pg-obj big">'+esc(w.pegEmoji||'')+' '+esc(w.peg)+(w.pegJa?'<br><span class="jp muted" style="font-size:.6em">'+esc(w.pegJa)+'</span>':'')+'</span><span class="muted">→</span><span class="jp big pg-w">'+esc(w.w)+'</span></div>'
           +'<div class="pg-assoc">💭 '+esc(w.pegImg)+'</div><div class="zh" style="margin-top:4px">📖 '+esc(w.role)+'</div></div>'
         +(c?'<div class="pg-clip" style="margin-top:10px">'+(c.img?'<img class="thumb" src="'+esc(c.img)+'" alt="">':'')
           +'<div class="jp">▶ '+hlJa(c.ja,c.h)+'</div><div class="zh">'+esc(c.zh)+'</div>'
